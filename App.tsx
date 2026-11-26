@@ -2,8 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   StatusBar,
   StyleSheet,
-  Text,
-  TouchableOpacity,
   useColorScheme,
   View,
   ActivityIndicator,
@@ -12,7 +10,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { BookOpen } from 'lucide-react-native';
+import { Home as HomeIcon } from 'lucide-react-native';
 import {
   LoginScreen,
   GradeSelectionScreen,
@@ -25,6 +23,8 @@ import {
   ObservationScreen,
   SingleGradeDetailsScreen,
   MultiGradeFormScreen,
+  HomeScreen,
+  SchoolHistoryScreen,
 } from './src/screens';
 import {
   ObservationProvider,
@@ -37,6 +37,8 @@ import { getAndSaveUserLocation } from './src/services/location';
 
 export type RootStackParamList = {
   Login: undefined;
+  Home: undefined;
+  SchoolHistory: undefined;
   Setup: undefined;
   GradeTypeSelection: undefined;
   GradeSelection: undefined;
@@ -94,10 +96,30 @@ function SetupStack() {
       }}
     >
       <Stack.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{
+          title: 'Home',
+          headerBackVisible: false,
+          gestureEnabled: false,
+          headerBackButtonMenuEnabled: false,
+        }}
+      />
+      <Stack.Screen
         name="ClassroomSelection"
         component={ClassroomSelectionScreen}
         options={{
           title: 'Classroom Details',
+          headerBackVisible: false,
+          gestureEnabled: false,
+          headerBackButtonMenuEnabled: false,
+        }}
+      />
+      <Stack.Screen
+        name="SchoolHistory"
+        component={SchoolHistoryScreen}
+        options={{
+          title: 'School History',
           headerBackVisible: false,
           gestureEnabled: false,
           headerBackButtonMenuEnabled: false,
@@ -220,15 +242,16 @@ function ObservationFlowStack() {
 }
 
 function MainTabs() {
-  const { observationStarted } = useAuth();
+  const { observationStarted, observationLocked } = useAuth();
+  const isObservationActive = observationStarted || observationLocked;
 
   const renderTabIcon = (routeName: string, color: string, _size: number) => {
     const iconSize = 24;
-    let IconComponent: React.ComponentType<any> = BookOpen;
+    let IconComponent: React.ComponentType<any> = HomeIcon;
 
     switch (routeName) {
       case 'Setup':
-        IconComponent = BookOpen;
+        IconComponent = HomeIcon;
         break;
     }
 
@@ -253,6 +276,7 @@ function MainTabs() {
           height: 60,
           paddingBottom: 8,
           paddingTop: 8,
+          ...(isObservationActive ? { display: 'none' } : null),
         },
         tabBarLabelStyle: {
           fontSize: 12,
@@ -262,14 +286,20 @@ function MainTabs() {
           backgroundColor: COLORS.primary,
         },
         headerTintColor: '#fff',
-        tabBarItemStyle: observationStarted ? { display: 'none' } : {},
-        tabBarVisibilityVisible: !observationStarted,
       })}
     >
       <Tab.Screen
         name="Setup"
         component={SetupStack}
-        options={{ headerShown: false, tabBarLabel: 'Setup' }}
+        options={{ headerShown: false, tabBarLabel: 'Home' }}
+        listeners={{
+          tabPress: event => {
+            // Lock the navigation stack while an observation is in progress
+            if (isObservationActive) {
+              event.preventDefault();
+            }
+          },
+        }}
       />
     </Tab.Navigator>
   );

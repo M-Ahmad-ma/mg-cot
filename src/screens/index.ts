@@ -9,3 +9,5 @@ export { ObservationScoreScreen } from './observation-score-screen';
 export { DiscussionChecklistScreen } from './discussion-checklist';
 export { AdditionalObservationScreen } from './additional-observation';
 export { ObservationScreen } from './observation';
+export { HomeScreen } from './home-screen';
+export { SchoolHistoryScreen } from './school-history-screen';

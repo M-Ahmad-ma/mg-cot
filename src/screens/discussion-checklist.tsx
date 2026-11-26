@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   clearObservationState,
   submitTeacherDiscussion,
+  submitVisitFeedback,
   getVisitId,
 } from '../services/api';
 
@@ -64,6 +65,7 @@ export const DiscussionChecklistScreen = () => {
   const [noQuestions] = useState<NoQuestion[]>(initialNoQuestions || []);
   const [discussed, setDiscussed] = useState<{ [key: number]: boolean }>({});
   const [messages, setMessages] = useState<{ [key: number]: string }>({});
+  const [overallFeedback, setOverallFeedback] = useState('');
   const [loading, setLoading] = useState(false);
 
   const hasAtLeastOneSelected =
@@ -72,6 +74,23 @@ export const DiscussionChecklistScreen = () => {
   const hasAllMessages =
     noQuestions.length > 0 &&
     noQuestions.every(q => discussed[q.id] && messages[q.id]?.trim());
+
+  const hasOverallFeedback = overallFeedback.trim().length > 0;
+
+  useFocusEffect(
+    React.useCallback(() => {
+      const backHandler = BackHandler.addEventListener(
+        'hardwareBackPress',
+        () => true,
+      );
+      return () => backHandler.remove();
+    }, []),
+  );
+
+  const isCompleteDisabled =
+    loading ||
+    (noQuestions.length > 0 && (!hasAtLeastOneSelected || !hasAllMessages)) ||
+    !hasOverallFeedback;
 
   const toggleDiscussed = useCallback((questionId: number) => {
     setDiscussed(prev => ({
@@ -96,6 +115,15 @@ export const DiscussionChecklistScreen = () => {
       );
       return;
     }
+
+    if (!hasOverallFeedback) {
+      Alert.alert(
+        'Feedback Required',
+        'Please enter overall feedback for this observation before completing.',
+      );
+      return;
+    }
+
     const storedVisitId = await getVisitId();
     const visitId = storedVisitId ? parseInt(storedVisitId, 10) : null;
 
@@ -107,51 +135,79 @@ export const DiscussionChecklistScreen = () => {
     try {
       setLoading(true);
 
-      const responses = noQuestions.map(q => ({
-        question_id: q.id,
-        response: discussed[q.id] || false,
-        message: messages[q.id]?.trim() || undefined,
-      }));
+      // Step 1: Submit the overall feedback for this observation
+      const feedbackResult = await submitVisitFeedback(visitId, {
+        feedback: overallFeedback.trim(),
+      });
 
-      const result = await submitTeacherDiscussion(visitId, { responses });
-
-      if (result.success) {
-        Alert.alert('Success', 'Discussion submitted successfully!', [
-          {
-            text: 'OK',
-            onPress: async () => {
-              stopTimer();
-              await clearObservationState();
-              await resetObservation();
-              endObservation();
-              const rootNavigation = navigation.getParent();
-              if (rootNavigation) {
-                rootNavigation.reset({
-                  index: 0,
-                  routes: [{ name: 'Main' }],
-                });
-              }
-            },
-          },
-        ]);
-      } else {
+      if (!feedbackResult.success) {
         Alert.alert(
-          'Submission Warning',
-          result.message ||
-            'Failed to submit discussion. Do you want to continue anyway?',
+          'Feedback Submission Failed',
+          feedbackResult.message ||
+            'Could not submit feedback. Please try again.',
           [
             {
               text: 'Cancel',
               style: 'cancel',
             },
             {
-              text: 'Continue',
-              onPress: completeObservation,
+              text: 'Retry',
+              onPress: handleContinue,
             },
           ],
         );
+        return;
       }
-    } catch (error) {
+
+      // Step 2: Submit teacher discussion responses, when there are items
+      if (noQuestions.length > 0) {
+        const responses = noQuestions.map(q => ({
+          question_id: q.id,
+          response: discussed[q.id] || false,
+          message: messages[q.id]?.trim() || undefined,
+        }));
+
+        const result = await submitTeacherDiscussion(visitId, { responses });
+
+        if (!result.success) {
+          Alert.alert(
+            'Submission Warning',
+            result.message ||
+              'Failed to submit discussion. Do you want to continue anyway?',
+            [
+              {
+                text: 'Cancel',
+                style: 'cancel',
+              },
+              {
+                text: 'Continue',
+                onPress: completeObservation,
+              },
+            ],
+          );
+          return;
+        }
+      }
+
+      Alert.alert('Success', 'Observation submitted successfully!', [
+        {
+          text: 'OK',
+          onPress: async () => {
+            stopTimer();
+            await clearObservationState();
+            await resetObservation();
+            endObservation();
+            const rootNavigation = navigation.getParent();
+            if (rootNavigation) {
+              rootNavigation.reset({
+                index: 0,
+                routes: [{ name: 'Main' }],
+              });
+            }
+          },
+        },
+      ]);
+    } catch {
       Alert.alert(
         'Error',
         'An unexpected error occurred. Do you want to continue anyway?',
@@ -185,7 +241,13 @@ export const DiscussionChecklistScreen = () => {
           {
             text: 'Yes',
             onPress: () => {
-              navigation.navigate('Setup');
+              const rootNavigation = navigation.getParent();
+              if (rootNavigation) {
+                rootNavigation.reset({
+                  index: 0,
+                  routes: [{ name: 'Main' }],
+                });
+              }
             },
           },
         ],
@@ -212,47 +274,33 @@ export const DiscussionChecklistScreen = () => {
     }
   };
 
-  if (noQuestions.length === 0) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.emptyContainer}>
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>Discussion Checklist</Text>
-            <Text style={styles.emptySubtitle}>
-              No items to discuss (all questions answered Yes)
-            </Text>
-            <Text style={styles.emptyText}>
-              There are no discussion items required for this observation.
-            </Text>
-
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={handleContinue}
-              disabled={loading}
-            >
-              <Text style={styles.primaryButtonText}>
-                {loading ? 'Completing...' : 'Complete Observation'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    );
-  }
-
   return (
-    <ScrollView style={[styles.container, { paddingTop: insets.top }]}>
+    <ScrollView
+      style={[styles.container, { paddingTop: insets.top }]}
+      keyboardShouldPersistTaps="handled"
+    >
       <View style={styles.contentContainer}>
         <Text style={styles.screenTitle}>Discussion Checklist</Text>
         <Text style={styles.screenSubtitle}>
-          Mark items that were discussed with the teacher ({noQuestions.length}{' '}
-          items need discussion)
+          {noQuestions.length > 0
+            ? `Mark items that were discussed with the teacher (${noQuestions.length} items need discussion)`
+            : 'No items to discuss (all questions answered Yes)'}
         </Text>
 
         {loading && (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={COLORS.primary} />
             <Text style={styles.loadingText}>Submitting...</Text>
+          </View>
+        )}
+
+        {!loading && noQuestions.length === 0 && (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>No Discussion Items</Text>
+            <Text style={styles.emptyText}>
+              There are no discussion items required for this observation. You
+              can still provide overall feedback below.
+            </Text>
           </View>
         )}
 
@@ -306,14 +354,30 @@ export const DiscussionChecklistScreen = () => {
             </View>
           ))}
 
+        <View style={styles.feedbackSection}>
+          <Text style={styles.feedbackTitle}>Overall Feedback (Required)</Text>
+          <Text style={styles.feedbackSubtitle}>
+            Provide general feedback for the whole observation. This is separate
+            from the individual items above.
+          </Text>
+          <TextInput
+            style={styles.feedbackInput}
+            placeholder="Enter overall feedback for this observation..."
+            placeholderTextColor="#BDBDBD"
+            multiline
+            numberOfLines={5}
+            value={overallFeedback}
+            onChangeText={setOverallFeedback}
+          />
+        </View>
+
         <TouchableOpacity
           style={[
             styles.primaryButton,
-            (loading || !hasAtLeastOneSelected || !hasAllMessages) &&
-              styles.primaryButtonDisabled,
+            isCompleteDisabled && styles.primaryButtonDisabled,
           ]}
           onPress={handleContinue}
-          disabled={loading || !hasAtLeastOneSelected || !hasAllMessages}
+          disabled={isCompleteDisabled}
         >
           <Text style={styles.primaryButtonText}>
             {loading ? 'Submitting...' : 'Complete Observation'}
@@ -360,6 +424,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 3,
+    marginBottom: 20,
   },
   emptyTitle: {
     fontSize: 20,
@@ -376,7 +441,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.textSecondary,
     textAlign: 'center',
-    marginBottom: 20,
   },
   checklistCard: {
     backgroundColor: COLORS.card,
@@ -451,6 +515,39 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 14,
   },
+  feedbackSection: {
+    backgroundColor: COLORS.card,
+    padding: 16,
+    borderRadius: 8,
+    marginTop: 8,
+    marginBottom: 4,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  feedbackTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.text,
+    marginBottom: 6,
+  },
+  feedbackSubtitle: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginBottom: 12,
+    lineHeight: 17,
+  },
+  feedbackInput: {
+    backgroundColor: COLORS.background,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: COLORS.text,
+    minHeight: 120,
+    textAlignVertical: 'top',
+  },
   primaryButton: {
     backgroundColor: COLORS.primary,
     paddingVertical: 14,
@@ -478,3 +575,5 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
 });
+
+export default DiscussionChecklistScreen;

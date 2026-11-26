@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -17,13 +17,10 @@ import {
   verifySchool,
   startVisitWithSavedSchool,
   clearObservationState,
-  getSchoolId,
-  getSchoolHistory,
-  getSchoolHistory,
-  getSchoolHistory,
 } from '../services/api';
 import { callResetObservationState } from '../context/ObservationContext';
 import { useTimer } from '../context/TimerContext';
+import { useAuth } from '../context/AuthContext';
 
 type ClassroomSelectionProps = {
   navigation: NativeStackNavigationProp<
@@ -54,6 +51,7 @@ export const ClassroomSelectionScreen = ({
   const [errors, setErrors] = useState<{ schoolCode?: string }>({});
   const insets = useSafeAreaInsets();
   const { startTimer } = useTimer();
+  const { startObservation } = useAuth();
 
   useFocusEffect(
     React.useCallback(() => {
@@ -91,7 +89,7 @@ export const ClassroomSelectionScreen = ({
       setIsLoading(true);
 
       // Step 1: Verify school and save school ID
-      const schoolData = await verifySchool(schoolCode.trim());
+      await verifySchool(schoolCode.trim());
 
       // Step 2: Start visit with the saved school ID
       const visitResult = await startVisitWithSavedSchool();
@@ -104,6 +102,10 @@ export const ClassroomSelectionScreen = ({
       // Both steps successful - navigate to next screen
       // Start the observation timer
       startTimer();
+
+      // Lock the navigation stack so the Home tab cannot be used
+      // to leave the ongoing observation
+      startObservation();
 
       // Reset observation state to ensure grade selection is shown
       await clearObservationState();

@@ -37,18 +37,258 @@ export const getVisitId = async (): Promise<string | null> => {
   }
 };
 
-export const getSchoolHistory = async (schoolId: number) => {
-  let response = await fetch(`${API_BASE_URL}/schools/${schoolId}/visit-history`)
-  try {
-    if (response.ok) {
-      let data = await response.json()
-      return data
-    }
-  } catch (e) {
-    log.error("Error", "check the logs", e)
-  }
-
+export interface VisitHistoryRecord {
+  id?: number;
+  visit_date?: string;
+  date?: string;
+  visited_at?: string;
+  created_at?: string;
+  status?: string;
+  observer_name?: string;
+  observer?: { name?: string } | string;
+  feedback?: string;
+  overall_feedback?: string;
+  comments?: string;
+  school_name?: string;
+  school?: { name?: string } | string;
+  [key: string]: any;
 }
+
+export interface SchoolHistoryResponse {
+  success: boolean;
+  data?: VisitHistoryRecord[];
+  message?: string;
+  error?: string;
+}
+
+export const getSchoolHistory = async (
+  schoolId: number,
+): Promise<SchoolHistoryResponse> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
+    }
+
+    log.info('SchoolHistory', `Fetching visit history for school: ${schoolId}`);
+
+    const response = await fetch(
+      `${API_BASE_URL}/schools/${schoolId}/visit-history`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': 'MGCOT-App/1.0',
+        },
+      },
+    );
+
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to fetch visit history (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      log.error('SchoolHistory', errorMessage);
+      return {
+        success: false,
+        message: errorMessage,
+      };
+    }
+
+    let visits: VisitHistoryRecord[] = [];
+
+    if (Array.isArray(parsedResponse)) {
+      visits = parsedResponse;
+    } else if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+      const candidate =
+        parsedResponse.data?.visits ||
+        parsedResponse.data?.visit_history ||
+        parsedResponse.data?.history ||
+        parsedResponse.visits ||
+        parsedResponse.visit_history ||
+        parsedResponse.history ||
+        parsedResponse.data;
+
+      if (Array.isArray(candidate)) {
+        visits = candidate;
+      }
+    }
+
+    log.info('SchoolHistory', `Fetched ${visits.length} visit records`);
+    return {
+      success: true,
+      data: visits,
+      message:
+        typeof parsedResponse === 'object' &&
+        parsedResponse !== null &&
+        parsedResponse.message
+          ? parsedResponse.message
+          : undefined,
+    };
+  } catch (error: any) {
+    log.error('SchoolHistory', 'Error fetching visit history', error);
+
+    let message = 'Failed to fetch visit history. Please try again.';
+
+    if (error.message?.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return {
+      success: false,
+      message,
+      error: error.message,
+    };
+  }
+};
+
+export interface MyVisitSchool {
+  id?: number | string;
+  school_id?: number | string;
+  name?: string;
+  school_name?: string;
+  code?: string;
+  school_code?: string;
+  city?: string;
+  address?: string;
+  visits_count?: number;
+  visit_count?: number;
+  last_visit?: string;
+  last_visit_date?: string;
+  school?: {
+    id?: number | string;
+    name?: string;
+    code?: string;
+    city?: string;
+    address?: string;
+  };
+  [key: string]: any;
+}
+
+export interface MyVisitHistoryResponse {
+  success: boolean;
+  data?: MyVisitSchool[];
+  message?: string;
+  error?: string;
+}
+
+export const getMyVisitHistory = async (): Promise<MyVisitHistoryResponse> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
+    }
+
+    log.info('MyVisitHistory', 'Fetching schools from visit history');
+
+    const response = await fetch(`${API_BASE_URL}/my-visit-history`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        'User-Agent': 'MGCOT-App/1.0',
+      },
+    });
+
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to fetch your visit history (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      log.error('MyVisitHistory', errorMessage);
+      return {
+        success: false,
+        message: errorMessage,
+      };
+    }
+
+    let schools: MyVisitSchool[] = [];
+
+    if (Array.isArray(parsedResponse)) {
+      schools = parsedResponse;
+    } else if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+      const candidate =
+        parsedResponse.data?.schools ||
+        parsedResponse.data?.visits ||
+        parsedResponse.data?.visit_history ||
+        parsedResponse.data?.history ||
+        parsedResponse.schools ||
+        parsedResponse.visits ||
+        parsedResponse.visit_history ||
+        parsedResponse.history ||
+        parsedResponse.data;
+
+      if (Array.isArray(candidate)) {
+        schools = candidate;
+      }
+    }
+
+    log.info('MyVisitHistory', `Fetched ${schools.length} school records`);
+    return {
+      success: true,
+      data: schools,
+      message:
+        typeof parsedResponse === 'object' &&
+        parsedResponse !== null &&
+        parsedResponse.message
+          ? parsedResponse.message
+          : undefined,
+    };
+  } catch (error: any) {
+    log.error('MyVisitHistory', 'Error fetching visit history', error);
+
+    let message = 'Failed to fetch your visit history. Please try again.';
+
+    if (error.message?.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return {
+      success: false,
+      message,
+      error: error.message,
+    };
+  }
+};
 
 export const clearVisitId = async () => {
   try {
@@ -988,6 +1228,100 @@ export const submitTeacherDiscussion = async (
     let message = 'Failed to submit discussion. Please try again.';
 
     if (error.message.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return {
+      success: false,
+      message,
+      error: error.message,
+    };
+  }
+};
+
+export interface SubmitVisitFeedbackRequest {
+  feedback: string;
+}
+
+export interface SubmitVisitFeedbackResponse {
+  success: boolean;
+  message?: string;
+  data?: any;
+  error?: string;
+}
+
+export const submitVisitFeedback = async (
+  visitId: number,
+  request: SubmitVisitFeedbackRequest,
+): Promise<SubmitVisitFeedbackResponse> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
+    }
+
+    log.info('VisitFeedback', `Submitting feedback for visit ${visitId}`);
+
+    const response = await fetch(`${API_BASE_URL}/visits/${visitId}/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        'User-Agent': 'MGCOT-App/1.0',
+      },
+      body: JSON.stringify(request),
+    });
+
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to submit feedback (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      log.error('VisitFeedback', errorMessage);
+      return {
+        success: false,
+        message: errorMessage,
+        data: parsedResponse,
+      };
+    }
+
+    log.info('VisitFeedback', 'Feedback submitted successfully');
+    return {
+      success: true,
+      message:
+        typeof parsedResponse === 'object' &&
+        parsedResponse !== null &&
+        parsedResponse.message
+          ? parsedResponse.message
+          : 'Feedback submitted successfully',
+      data: parsedResponse,
+    };
+  } catch (error: any) {
+    log.error('VisitFeedback', 'Error submitting feedback', error);
+
+    let message = 'Failed to submit feedback. Please try again.';
+
+    if (error.message?.includes('No authentication token')) {
       message = error.message;
     } else if (error.name === 'AbortError') {
       message = 'Request timeout. Please check your connection.';

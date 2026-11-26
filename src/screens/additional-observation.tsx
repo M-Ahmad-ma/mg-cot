@@ -14,13 +14,11 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
-import { useObservation, useTimer } from '../context';
-import { useAuth } from '../context/AuthContext';
+import { useObservation } from '../context';
 import {
   submitTeacherDiscussion,
   getVisitId,
   getTeacherDiscussionQuestions,
-  clearObservationState,
 } from '../services/api';
 
 type TeacherDiscussionQuestion = {
@@ -54,10 +52,7 @@ export const AdditionalObservationScreen = () => {
   const [submitting, setSubmitting] = useState(false);
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<AdditionalObservationNavigationProp>();
-  const { selectedGrade, selectedGrades, isMultiGrade, resetObservation } =
-    useObservation();
-  const { endObservation } = useAuth();
-  const { stopTimer } = useTimer();
+  const { selectedGrade, selectedGrades, isMultiGrade } = useObservation();
 
   useFocusEffect(
     React.useCallback(() => {
@@ -140,36 +135,13 @@ export const AdditionalObservationScreen = () => {
       });
 
       if (result.success) {
-        const noQuestions = getNoQuestions();
-        if (noQuestions.length === 0) {
-          Alert.alert(
-            'Success',
-            'Additional observations submitted successfully!',
-            [
-              {
-                text: 'OK',
-                onPress: async () => {
-                  stopTimer();
-                  await clearObservationState();
-                  resetObservation();
-                  endObservation();
-                  const rootNavigation = navigation.getParent();
-                  if (rootNavigation) {
-                    rootNavigation.reset({
-                      index: 0,
-                      routes: [{ name: 'Main' }],
-                    });
-                  }
-                },
-              },
-            ],
-          );
-        } else {
-          navigation.navigate('DiscussionChecklist', {
-            noQuestions: noQuestions,
-            answers: answers,
-          });
-        }
+        // Always continue to the discussion checklist so the overall feedback
+        // is captured for every observation, even when there are no items
+        // that need discussion.
+        navigation.navigate('DiscussionChecklist', {
+          noQuestions: getNoQuestions(),
+          answers: answers,
+        });
       } else {
         Alert.alert(
           'Submission Warning',
