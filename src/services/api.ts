@@ -19,6 +19,57 @@ const log = {
   },
 };
 
+const COLLECTION_KEYS = [
+  'data',
+  'visits',
+  'visit_history',
+  'history',
+  'schools',
+  'items',
+  'results',
+  'records',
+];
+
+const IGNORED_ARRAY_KEYS = ['links', 'meta', 'pagination', 'errors'];
+
+/**
+ * Recursively finds the first non-empty array in a response payload.
+ * Handles plain arrays, Laravel paginators ({ data: [...] }), nested
+ * resources ({ data: { data: [...] } }), and grouped responses
+ * ({ data: { visits: [...] } }).
+ */
+const findFirstObjectArray = (value: any, depth = 0): any[] | null => {
+  if (depth > 6 || value === null || typeof value !== 'object') {
+    return null;
+  }
+
+  if (Array.isArray(value)) {
+    return value.length > 0 ? value : null;
+  }
+
+  for (const key of COLLECTION_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) {
+      const found = findFirstObjectArray(value[key], depth + 1);
+      if (found) {
+        return found;
+      }
+    }
+  }
+
+  for (const key of Object.keys(value)) {
+    if (IGNORED_ARRAY_KEYS.includes(key)) {
+      continue;
+    }
+
+    const found = findFirstObjectArray(value[key], depth + 1);
+    if (found) {
+      return found;
+    }
+  }
+
+  return null;
+};
+
 export const saveVisitId = async (visitId: string | number) => {
   try {
     await AsyncStorage.setItem(VISIT_ID_KEY, visitId.toString());
@@ -111,24 +162,9 @@ export const getSchoolHistory = async (
       };
     }
 
-    let visits: VisitHistoryRecord[] = [];
-
-    if (Array.isArray(parsedResponse)) {
-      visits = parsedResponse;
-    } else if (typeof parsedResponse === 'object' && parsedResponse !== null) {
-      const candidate =
-        parsedResponse.data?.visits ||
-        parsedResponse.data?.visit_history ||
-        parsedResponse.data?.history ||
-        parsedResponse.visits ||
-        parsedResponse.visit_history ||
-        parsedResponse.history ||
-        parsedResponse.data;
-
-      if (Array.isArray(candidate)) {
-        visits = candidate;
-      }
-    }
+    const visits: VisitHistoryRecord[] =
+      (findFirstObjectArray(parsedResponse) as VisitHistoryRecord[] | null) ||
+      [];
 
     log.info('SchoolHistory', `Fetched ${visits.length} visit records`);
     return {
@@ -177,8 +213,11 @@ export interface MyVisitSchool {
   last_visit_date?: string;
   school?: {
     id?: number | string;
+    school_id?: number | string;
     name?: string;
+    school_name?: string;
     code?: string;
+    school_code?: string;
     city?: string;
     address?: string;
   };
@@ -237,26 +276,8 @@ export const getMyVisitHistory = async (): Promise<MyVisitHistoryResponse> => {
       };
     }
 
-    let schools: MyVisitSchool[] = [];
-
-    if (Array.isArray(parsedResponse)) {
-      schools = parsedResponse;
-    } else if (typeof parsedResponse === 'object' && parsedResponse !== null) {
-      const candidate =
-        parsedResponse.data?.schools ||
-        parsedResponse.data?.visits ||
-        parsedResponse.data?.visit_history ||
-        parsedResponse.data?.history ||
-        parsedResponse.schools ||
-        parsedResponse.visits ||
-        parsedResponse.visit_history ||
-        parsedResponse.history ||
-        parsedResponse.data;
-
-      if (Array.isArray(candidate)) {
-        schools = candidate;
-      }
-    }
+    const schools: MyVisitSchool[] =
+      (findFirstObjectArray(parsedResponse) as MyVisitSchool[] | null) || [];
 
     log.info('MyVisitHistory', `Fetched ${schools.length} school records`);
     return {

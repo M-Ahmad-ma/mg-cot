@@ -22,6 +22,7 @@ import {
   History,
   ChevronRight,
   ChevronLeft,
+  ArrowLeft,
 } from 'lucide-react-native';
 
 const COLORS = {
@@ -37,15 +38,21 @@ const COLORS = {
   errorBackground: '#FFEBEE',
 };
 
-const formatDisplayDate = (value?: string): string | null => {
-  if (!value) {
+const formatDisplayDate = (
+  value?: string | number | null,
+): string | null => {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (typeof value !== 'string' && typeof value !== 'number') {
     return null;
   }
 
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) {
-    return value;
+    return String(value);
   }
 
   return date.toLocaleDateString(undefined, {
@@ -56,7 +63,12 @@ const formatDisplayDate = (value?: string): string | null => {
 };
 
 const extractSchoolId = (school: MyVisitSchool): number | null => {
-  const value = school.school_id ?? school.school?.id ?? school.id;
+  const value =
+    school.school_id ??
+    school.schoolId ??
+    school.school?.id ??
+    school.school?.school_id ??
+    school.id;
 
   if (value === undefined || value === null || value === '') {
     return null;
@@ -67,10 +79,20 @@ const extractSchoolId = (school: MyVisitSchool): number | null => {
 };
 
 const extractSchoolName = (school: MyVisitSchool): string =>
-  school.school_name || school.school?.name || school.name || 'Unnamed School';
+  school.school_name ||
+  school.schoolName ||
+  school.school?.name ||
+  school.school?.school_name ||
+  school.name ||
+  'Unnamed School';
 
 const extractSchoolCode = (school: MyVisitSchool): string | null =>
-  school.school_code || school.school?.code || school.code || null;
+  school.school_code ||
+  school.schoolCode ||
+  school.school?.code ||
+  school.school?.school_code ||
+  school.code ||
+  null;
 
 const extractSchoolLocation = (school: MyVisitSchool): string | null =>
   school.city ||
@@ -80,9 +102,18 @@ const extractSchoolLocation = (school: MyVisitSchool): string | null =>
   null;
 
 const extractVisitCount = (school: MyVisitSchool): number | null => {
-  const value = school.visits_count ?? school.visit_count;
+  const raw =
+    school.visits_count ??
+    school.visit_count ??
+    school.visitsCount ??
+    school.total_visits;
 
-  return typeof value === 'number' ? value : null;
+  if (raw === undefined || raw === null || raw === '') {
+    return null;
+  }
+
+  const count = typeof raw === 'number' ? raw : parseInt(String(raw), 10);
+  return Number.isNaN(count) ? null : count;
 };
 
 const extractVisitDate = (visit: VisitHistoryRecord): string | null =>
@@ -99,11 +130,42 @@ const extractObserverName = (visit: VisitHistoryRecord): string | null => {
     return visit.observer.name;
   }
 
-  return visit.observer_name || null;
+  if (typeof visit.observer_name === 'string' && visit.observer_name) {
+    return visit.observer_name;
+  }
+
+  return null;
 };
 
-const extractFeedback = (visit: VisitHistoryRecord): string | null =>
-  visit.feedback || visit.overall_feedback || visit.comments || null;
+const extractFeedback = (visit: VisitHistoryRecord): string | null => {
+  const candidates = [
+    visit.feedback,
+    visit.overall_feedback,
+    visit.comments,
+    visit.comment,
+  ];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate;
+    }
+
+    if (candidate && typeof candidate === 'object') {
+      const nested =
+        candidate.feedback ||
+        candidate.comment ||
+        candidate.comments ||
+        candidate.text ||
+        candidate.message;
+
+      if (typeof nested === 'string' && nested.trim()) {
+        return nested;
+      }
+    }
+  }
+
+  return null;
+};
 
 const getStatusStyle = (status?: string) => {
   const normalized = (status || '').toLowerCase();
@@ -152,7 +214,7 @@ const dedupeSchools = (items: MyVisitSchool[]): MyVisitSchool[] => {
   });
 };
 
-export const SchoolHistoryScreen = () => {
+export const SchoolHistoryScreen = ({ navigation }) => {
   const insets = useSafeAreaInsets();
 
   const [schools, setSchools] = useState<MyVisitSchool[]>([]);
@@ -362,11 +424,12 @@ export const SchoolHistoryScreen = () => {
                   const visitDate = extractVisitDate(visit);
                   const observerName = extractObserverName(visit);
                   const feedback = extractFeedback(visit);
-                  const status = visit.status;
-                  const statusStyle = getStatusStyle(status);
+                  const status =
+                    typeof visit.status === 'string' ? visit.status : null;
+                  const statusStyle = getStatusStyle(status || undefined);
                   const cardTitle =
                     visitDate ||
-                    (visit.id ? `Visit #${visit.id}` : `Visit ${index + 1}`);
+                    (visit.id ? `Visit #${visit.visit_round}` : `Visit ${index + 1}`);
 
                   return (
                     <View
@@ -393,7 +456,7 @@ export const SchoolHistoryScreen = () => {
                       </View>
 
                       {visitDate && visit.id ? (
-                        <Text style={styles.visitId}>Visit #{visit.id}</Text>
+                        <Text style={styles.visitId}>Visit #{visit.visit_round}</Text>
                       ) : null}
 
                       {observerName ? (
@@ -417,7 +480,15 @@ export const SchoolHistoryScreen = () => {
           </>
         ) : (
           <>
-            <Text style={styles.screenTitle}>School History</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+              <TouchableOpacity
+                onPress={() => navigation.goBack()}
+                style={{ backgroundColor: "white", padding: 8, borderRadius: 100, marginBottom: 3 }}
+              >
+                <ArrowLeft color={COLORS.text} />
+              </TouchableOpacity>
+              <Text style={styles.screenTitle}>School History</Text>
+            </View>
             <Text style={styles.screenSubtitle}>
               Select a school to view its visit history
             </Text>
