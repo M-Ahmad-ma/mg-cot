@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
 import { CirclePlay, History, ChevronRight } from 'lucide-react-native';
+import { useAuth } from '../context/AuthContext';
 
 type HomeNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Home'>;
 
@@ -28,12 +29,47 @@ const COLORS = {
   border: '#C8E6C9',
 };
 
+const ROLE_LABELS: { [key: string]: string } = {
+  admin: 'Administrator',
+  deo: 'District Education Officer',
+  asdeo: 'Assistant District Education Officer',
+  school_leader: 'School Leader',
+  unknown: 'User',
+};
+
 export const HomeScreen = ({ navigation }: HomeScreenProps) => {
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+
+  const roleLabel = user?.role ? ROLE_LABELS[user.role] || user.role : null;
+  const displayName = user?.profile?.name || user?.cnic || 'User';
+  const initials = displayName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(part => part.charAt(0).toUpperCase())
+    .join('');
 
   return (
     <ScrollView style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.contentContainer}>
+        <View style={styles.profileHeader}>
+          <View style={styles.userAvatar}>
+            <Text style={styles.userAvatarText}>{initials || 'U'}</Text>
+          </View>
+          <View style={styles.userInfo}>
+            {/* <Text style={styles.profileGreeting}>Signed in as</Text> */}
+            <Text style={styles.userName} numberOfLines={1}>
+              {displayName}
+            </Text>
+            {roleLabel ? (
+              <Text style={styles.userRole}>{roleLabel}</Text>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.profileDivider} />
+
         <Text style={styles.screenTitle}>School Observation</Text>
         <Text style={styles.screenSubtitle}>Choose an option to get started</Text>
 
@@ -135,6 +171,52 @@ const styles = StyleSheet.create({
   optionSubtitle: {
     fontSize: 13,
     color: COLORS.textSecondary,
+  },
+  profileHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: 14,
+  },
+  userAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  userAvatarText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  userInfo: {
+    flex: 1,
+  },
+  profileGreeting: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  userName: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 2,
+  },
+  userRole: {
+    fontSize: 13,
+    color: COLORS.primary,
+    fontWeight: '600',
+  },
+  profileDivider: {
+    height: 1,
+    backgroundColor: COLORS.border,
+    marginBottom: 20,
   },
 });
 

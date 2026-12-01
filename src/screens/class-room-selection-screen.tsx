@@ -21,6 +21,7 @@ import {
 import { callResetObservationState } from '../context/ObservationContext';
 import { useTimer } from '../context/TimerContext';
 import { useAuth } from '../context/AuthContext';
+import { ArrowLeft } from 'lucide-react-native';
 
 type ClassroomSelectionProps = {
   navigation: NativeStackNavigationProp<
@@ -137,7 +138,15 @@ export const ClassroomSelectionScreen = ({
   return (
     <ScrollView style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.contentContainer}>
-        <Text style={styles.screenTitle}>Classroom Details</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 9 }}>
+          <TouchableOpacity
+            onPress={() => navigation.goBack()}
+            style={{ backgroundColor: "white", borderRadius: 100, padding: 5 }}
+          >
+            <ArrowLeft color={COLORS.text} size={19} />
+          </TouchableOpacity>
+          <Text style={styles.screenTitle}>Classroom Details</Text>
+        </View>
         <Text style={styles.screenSubtitle}>
           Enter the following information to start
         </Text>

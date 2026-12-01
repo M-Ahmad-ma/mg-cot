@@ -163,11 +163,16 @@ export const ObservationScreen: React.FC = () => {
 
     if (gradeNames.length === 0) return;
 
+    const gradeIds = gradeNames
+      .map(grade => gradeData[grade]?.grade_id)
+      .filter((id): id is number => typeof id === 'number' && id > 0);
+
     try {
       const result = await getPreviousRatings(
         visitId,
         gradeNames,
         isMultiGrade ? 'combined' : 'single',
+        gradeIds,
       );
 
       if (result.success && result.data) {
@@ -184,7 +189,7 @@ export const ObservationScreen: React.FC = () => {
     } catch (e) {
       // Previous ratings fetch failed, continue anyway
     }
-  }, [isMultiGrade, selectedGrade, selectedGrades]);
+  }, [isMultiGrade, selectedGrade, selectedGrades, gradeData]);
 
   useEffect(() => {
     if (contextLoaded) {
@@ -279,25 +284,30 @@ export const ObservationScreen: React.FC = () => {
       return;
     }
 
-    const ratings = Object.entries(scores)
+    const ratingValues = Object.entries(scores)
       .map(([questionId, rating]) => ({
         question_id: parseInt(questionId, 10),
         rating: rating || 0,
       }))
       .filter(r => r.rating > 0);
 
-    if (ratings.length === 0) {
+    if (ratingValues.length === 0) {
       Alert.alert('Error', 'No ratings to submit.');
       return;
     }
+
+    const gradeIds = gradeNames
+      .map(grade => gradeData[grade]?.grade_id)
+      .filter((id): id is number => typeof id === 'number' && id > 0);
 
     try {
       setSubmitting(true);
 
       const result = await submitRatings(visitId, {
+        grade_ids: gradeIds,
         grade_names: gradeNames,
         context_type: isMultiGrade ? 'combined' : 'single',
-        ratings,
+        ratings: ratingValues,
       });
 
       if (result.success) {

@@ -72,7 +72,7 @@ export const DiscussionChecklistScreen = () => {
     noQuestions.length > 0 && noQuestions.every(q => discussed[q.id]);
 
   const hasAllMessages =
-    noQuestions.length > 0 &&
+    noQuestions.length === 0 ||
     noQuestions.every(q => discussed[q.id] && messages[q.id]?.trim());
 
   const hasOverallFeedback = overallFeedback.trim().length > 0;
@@ -144,7 +144,7 @@ export const DiscussionChecklistScreen = () => {
         Alert.alert(
           'Feedback Submission Failed',
           feedbackResult.message ||
-            'Could not submit feedback. Please try again.',
+          'Could not submit feedback. Please try again.',
           [
             {
               text: 'Cancel',
@@ -173,7 +173,7 @@ export const DiscussionChecklistScreen = () => {
           Alert.alert(
             'Submission Warning',
             result.message ||
-              'Failed to submit discussion. Do you want to continue anyway?',
+            'Failed to submit discussion. Do you want to continue anyway?',
             [
               {
                 text: 'Cancel',
@@ -181,7 +181,7 @@ export const DiscussionChecklistScreen = () => {
               },
               {
                 text: 'Continue',
-                onPress: completeObservation,
+                onPress: () => completeObservation(visitId),
               },
             ],
           );
@@ -189,24 +189,8 @@ export const DiscussionChecklistScreen = () => {
         }
       }
 
-      Alert.alert('Success', 'Observation submitted successfully!', [
-        {
-          text: 'OK',
-          onPress: async () => {
-            stopTimer();
-            await clearObservationState();
-            await resetObservation();
-            endObservation();
-            const rootNavigation = navigation.getParent();
-            if (rootNavigation) {
-              rootNavigation.reset({
-                index: 0,
-                routes: [{ name: 'Main' }],
-              });
-            }
-          },
-        },
-      ]);
+      stopTimer();
+      navigation.navigate('ObservationResults', { visitId });
     } catch {
       Alert.alert(
         'Error',
@@ -218,7 +202,7 @@ export const DiscussionChecklistScreen = () => {
           },
           {
             text: 'Continue',
-            onPress: completeObservation,
+            onPress: () => completeObservation(visitId),
           },
         ],
       );
@@ -227,31 +211,35 @@ export const DiscussionChecklistScreen = () => {
     }
   };
 
-  const completeObservation = async () => {
+  const completeObservation = async (visitId?: number) => {
     try {
       stopTimer();
+
+      let targetVisitId = visitId;
+
+      if (!targetVisitId) {
+        const storedVisitId = await getVisitId();
+        targetVisitId = storedVisitId ? parseInt(storedVisitId, 10) : undefined;
+      }
+
+      if (targetVisitId) {
+        navigation.navigate('ObservationResults', {
+          visitId: targetVisitId,
+        });
+        return;
+      }
+
       await clearObservationState();
       await resetObservation();
       endObservation();
 
-      Alert.alert(
-        'Observation Complete',
-        'Your observation has been submitted successfully. Would you like to start a new observation?',
-        [
-          {
-            text: 'Yes',
-            onPress: () => {
-              const rootNavigation = navigation.getParent();
-              if (rootNavigation) {
-                rootNavigation.reset({
-                  index: 0,
-                  routes: [{ name: 'Main' }],
-                });
-              }
-            },
-          },
-        ],
-      );
+      const rootNavigation = navigation.getParent();
+      if (rootNavigation) {
+        rootNavigation.reset({
+          index: 0,
+          routes: [{ name: 'Main' }],
+        });
+      }
     } catch {
       Alert.alert(
         'Error',
@@ -455,19 +443,21 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primary,
   },
   messageInputContainer: {
-    marginTop: -8,
+    marginTop: -10,
     marginBottom: 16,
     paddingHorizontal: 16,
     paddingBottom: 12,
     backgroundColor: COLORS.primaryLight,
     borderBottomLeftRadius: 8,
     borderBottomRightRadius: 8,
+    borderRadius: 12
   },
   messageLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: COLORS.primary,
-    marginBottom: 8,
+    color: "white",
+    marginTop: 4,
+    marginBottom: 4,
   },
   messageInput: {
     backgroundColor: COLORS.card,

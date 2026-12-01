@@ -311,6 +311,105 @@ export const getMyVisitHistory = async (): Promise<MyVisitHistoryResponse> => {
   }
 };
 
+export interface GradeCatalogItem {
+  id: number;
+  name: string;
+  school_type?: string;
+}
+
+export interface SubjectCatalogItem {
+  id: number;
+  name: string;
+}
+
+export interface CatalogResponse<T> {
+  success: boolean;
+  data: T[];
+  message?: string;
+}
+
+export type SchoolType = 'primary' | 'middle' | 'secondary';
+
+const fetchCatalog = async <T>(
+  path: string,
+  tag: string,
+): Promise<CatalogResponse<T>> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
+    }
+
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        'User-Agent': 'MGCOT-App/1.0',
+      },
+    });
+
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to load ${tag} (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      log.error(tag, errorMessage);
+      return { success: false, data: [], message: errorMessage };
+    }
+
+    const rawList =
+      typeof parsedResponse === 'object' && parsedResponse !== null
+        ? parsedResponse.data ?? parsedResponse.grades ?? parsedResponse.subjects
+        : null;
+
+    return {
+      success: true,
+      data: Array.isArray(rawList) ? (rawList as T[]) : [],
+    };
+  } catch (error: any) {
+    log.error(tag, `Error loading ${tag}`, error);
+
+    let message = `Failed to load ${tag}. Please try again.`;
+
+    if (error.message?.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return { success: false, data: [], message };
+  }
+};
+
+export const getGrades = (
+  schoolType?: SchoolType,
+): Promise<CatalogResponse<GradeCatalogItem>> =>
+  fetchCatalog<GradeCatalogItem>(
+    schoolType ? `/grades?school_type=${schoolType}` : '/grades',
+    'Grades',
+  );
+
+export const getSubjects = (): Promise<CatalogResponse<SubjectCatalogItem>> =>
+  fetchCatalog<SubjectCatalogItem>('/subjects', 'Subjects');
+
 export const clearVisitId = async () => {
   try {
     await AsyncStorage.removeItem(VISIT_ID_KEY);
@@ -325,6 +424,7 @@ export interface ObservationState {
   selectedGrade: string | null;
   selectedGrades: string[];
   gradeData: { [key: string]: GradeData };
+  gradeCatalog?: GradeCatalogItem[];
 }
 
 export const saveObservationState = async (state: ObservationState) => {
@@ -577,6 +677,17 @@ export const startVisitWithSavedSchool = async () => {
   }
 };
 
+export interface AuthUser {
+  id?: number;
+  cnic?: string;
+  role?: string;
+  is_admin?: boolean | number;
+  profile?: {
+    name?: string;
+    [key: string]: any;
+  } | null;
+}
+
 export const login = async (cnic: string, password: string) => {
   try {
     log.info('Auth', `Login attempt for CNIC: ${cnic}`);
@@ -638,10 +749,26 @@ export const login = async (cnic: string, password: string) => {
     await saveToken(token);
     log.info('Auth', 'Login successful');
 
+    const userPayload = data?.data?.user || data?.user;
+    const flatUserPayload = data?.data?.role ? data.data : data?.role ? data : null;
+
+    const user: AuthUser | null = userPayload
+      ? userPayload
+      : flatUserPayload
+      ? {
+          id: flatUserPayload.id,
+          cnic: flatUserPayload.cnic,
+          role: flatUserPayload.role,
+          is_admin: flatUserPayload.is_admin,
+          profile: flatUserPayload.profile ?? null,
+        }
+      : null;
+
     return {
       success: true,
       token,
       data,
+      user,
     };
   } catch (error: any) {
     log.error('Auth', 'Login error', error);
@@ -748,7 +875,10 @@ export const testConnection = async () => {
 };
 
 export interface GradeData {
+  grade_id?: number;
   grade_name: string;
+  school_type?: string;
+  subject_id?: number;
   subject: string;
   total_students: number;
   present_boys: number;
@@ -775,6 +905,7 @@ export interface RatingItem {
 }
 
 export interface SubmitRatingsRequest {
+  grade_ids?: number[];
   grade_names: string[];
   context_type: 'single' | 'combined';
   ratings: RatingItem[];
@@ -805,6 +936,26 @@ export const addGrades = async (
 
     log.info('Grades', `Adding ${grades.length} grades for visit ${visitId}`);
 
+    const missingCatalogIds = grades.some(
+      grade => !grade.grade_id || !grade.subject_id,
+    );
+
+    if (missingCatalogIds) {
+      return {
+        success: false,
+        message:
+          'Each grade needs a valid grade and subject selection before saving.',
+      };
+    }
+
+    const payload = grades.map(grade => ({
+      grade_id: grade.grade_id,
+      subject_id: grade.subject_id,
+      total_students: grade.total_students,
+      present_boys: grade.present_boys,
+      present_girls: grade.present_girls,
+    }));
+
     const response = await fetch(
       `${API_BASE_URL}/visits/${visitId}/add-grades`,
       {
@@ -815,7 +966,7 @@ export const addGrades = async (
           Authorization: `Bearer ${token}`,
           'User-Agent': 'MGCOT-App/1.0',
         },
-        body: JSON.stringify({ grades }),
+        body: JSON.stringify({ grades: payload }),
       },
     );
 
@@ -879,6 +1030,7 @@ export const getPreviousRatings = async (
   visitId: number,
   gradeNames: string[],
   contextType: 'single' | 'combined',
+  gradeIds?: number[],
 ): Promise<PreviousRatingsResponse> => {
   try {
     const token = await getToken();
@@ -905,6 +1057,7 @@ export const getPreviousRatings = async (
         },
         body: JSON.stringify({
           grade_names: gradeNames,
+          ...(gradeIds && gradeIds.length ? { grade_ids: gradeIds } : {}),
           context_type: contextType,
         }),
       },
@@ -988,6 +1141,11 @@ export const submitRatings = async (
     );
     log.info('Ratings', `Submitting ${request.ratings.length} ratings`);
 
+    const payload: any = { ...request };
+    if (!payload.grade_ids || payload.grade_ids.length === 0) {
+      delete payload.grade_ids;
+    }
+
     const response = await fetch(
       `${API_BASE_URL}/visits/${visitId}/submit-ratings`,
       {
@@ -998,7 +1156,7 @@ export const submitRatings = async (
           Authorization: `Bearer ${token}`,
           'User-Agent': 'MGCOT-App/1.0',
         },
-        body: JSON.stringify(request),
+        body: JSON.stringify(payload),
       },
     );
 
@@ -1263,6 +1421,241 @@ export const submitTeacherDiscussion = async (
     };
   }
 };
+
+export interface ScoreChange {
+  previous_score: number;
+  current_score: number;
+  score_difference: number;
+  direction: 'improved' | 'declined' | 'unchanged';
+}
+
+export interface FeedbackPractice {
+  question_id: number;
+  practice: string;
+  score: number;
+  change_from_previous?: ScoreChange | null;
+}
+
+export interface FeedbackDomain {
+  domain_id: number;
+  domain: string;
+  average_score: number;
+  practices: FeedbackPractice[];
+  change_from_previous?: ScoreChange | null;
+}
+
+export interface FeedbackPerformance {
+  average_score: number | null;
+  total_questions_rated: number;
+  domains: FeedbackDomain[];
+  change_from_previous?: ScoreChange | null;
+}
+
+export interface HistoricalTrend extends FeedbackPerformance {
+  visit_id: number;
+  visit_date?: string | null;
+  visit_round?: number | null;
+}
+
+export interface FeedbackContext {
+  rating_context_id: number;
+  context_type: 'single' | 'combined';
+  grade_ids: number[];
+  grade_names: string[];
+  historical_trends: HistoricalTrend[];
+  current_observation: FeedbackPerformance;
+}
+
+export interface PostObservationFeedbackResponse {
+  success: boolean;
+  data?: {
+    visit_id: number;
+    school_id: number;
+    feedback_contexts: FeedbackContext[];
+  };
+  message?: string;
+}
+
+export interface VisitDetailsRecord {
+  id: number;
+  school_id: number;
+  visit_round?: number;
+  status?: string;
+  visit_date?: string;
+  created_at?: string;
+  school?: {
+    id?: number;
+    school_name?: string;
+    emis_code?: string;
+  };
+  visitor?: {
+    id?: number;
+    name?: string;
+    cnic?: string;
+  };
+  visitGrades?: {
+    id?: number;
+    grade_id?: number;
+    subject_id?: number;
+    total_students?: number;
+    present_boys?: number;
+    present_girls?: number;
+    grade?: { id?: number; name?: string; school_type?: string };
+    subject?: { id?: number; name?: string };
+  }[];
+  [key: string]: any;
+}
+
+export interface PostObservationFeedbackResult {
+  success: boolean;
+  data?: PostObservationFeedbackResponse['data'];
+  message?: string;
+}
+
+export const getPostObservationFeedback = async (
+  visitId: number,
+): Promise<PostObservationFeedbackResult> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
+    }
+
+    const response = await fetch(
+      `${API_BASE_URL}/visits/${visitId}/post-observation-feedback`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': 'MGCOT-App/1.0',
+        },
+      },
+    );
+
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to load observation results (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      log.error('PostObservation', errorMessage);
+      return { success: false, message: errorMessage };
+    }
+
+    return {
+      success: true,
+      data:
+        typeof parsedResponse === 'object' && parsedResponse !== null
+          ? parsedResponse.data
+          : undefined,
+      message:
+        typeof parsedResponse === 'object' &&
+        parsedResponse !== null &&
+        parsedResponse.message
+          ? parsedResponse.message
+          : undefined,
+    };
+  } catch (error: any) {
+    log.error('PostObservation', 'Error loading observation results', error);
+
+    let message = 'Failed to load observation results. Please try again.';
+
+    if (error.message?.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return { success: false, message };
+  }
+};
+
+export interface VisitDetailsResult {
+  success: boolean;
+  data?: VisitDetailsRecord;
+  message?: string;
+}
+
+export const getVisitDetails = async (
+  visitId: number,
+): Promise<VisitDetailsResult> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
+    }
+
+    const response = await fetch(`${API_BASE_URL}/visits/${visitId}`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        'User-Agent': 'MGCOT-App/1.0',
+      },
+    });
+
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to load visit details (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      return { success: false, message: errorMessage };
+    }
+
+    return {
+      success: true,
+      data:
+        typeof parsedResponse === 'object' && parsedResponse !== null
+          ? parsedResponse.data
+          : undefined,
+    };
+  } catch (error: any) {
+    let message = 'Failed to load visit details. Please try again.';
+
+    if (error.message?.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return { success: false, message };
+  }
+};
+
 
 export interface SubmitVisitFeedbackRequest {
   feedback: string;

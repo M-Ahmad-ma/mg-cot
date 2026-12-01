@@ -483,9 +483,9 @@ export const SchoolHistoryScreen = ({ navigation }) => {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
               <TouchableOpacity
                 onPress={() => navigation.goBack()}
-                style={{ backgroundColor: "white", padding: 8, borderRadius: 100, marginBottom: 3 }}
+                style={{ backgroundColor: "white", padding: 5, borderRadius: 100, marginBottom: 9 }}
               >
-                <ArrowLeft color={COLORS.text} />
+                <ArrowLeft color={COLORS.text} size={19} />
               </TouchableOpacity>
               <Text style={styles.screenTitle}>School History</Text>
             </View>

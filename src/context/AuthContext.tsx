@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
-import { login as apiLogin } from '../services/api';
+import { login as apiLogin, AuthUser } from '../services/api';
 import {
   clearVisitId,
   clearSchoolId,
@@ -9,6 +9,7 @@ import { callResetObservationState } from './ObservationContext';
 
 interface AuthContextType {
   isLoggedIn: boolean;
+  user: AuthUser | null;
   observationStarted: boolean;
   observationLocked: boolean;
   login: (
@@ -26,6 +27,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [observationStarted, setObservationStarted] = useState(false);
   const [observationLocked, setObservationLocked] = useState(false);
 
@@ -34,6 +36,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     if (result.success) {
       setIsLoggedIn(true);
+      setUser(result.user || null);
       await clearObservationState();
       await callResetObservationState();
     }
@@ -43,6 +46,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = () => {
     setIsLoggedIn(false);
+    setUser(null);
     setObservationStarted(false);
     setObservationLocked(false);
   };
@@ -70,6 +74,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     <AuthContext.Provider
       value={{
         isLoggedIn,
+        user,
         observationStarted,
         observationLocked,
         login: login,

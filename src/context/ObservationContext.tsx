@@ -10,6 +10,7 @@ import {
   getObservationState,
   clearObservationState,
   GradeData,
+  GradeCatalogItem,
 } from '../services/api';
 
 const log = {
@@ -27,6 +28,8 @@ interface ObservationContextType {
   setSelectedGrades: (value: string[]) => void;
   gradeData: { [key: string]: GradeData };
   setGradeData: (value: { [key: string]: GradeData }) => void;
+  gradeCatalog: GradeCatalogItem[];
+  setGradeCatalog: (value: GradeCatalogItem[]) => void;
   updateGradeData: (grade: string, data: Partial<GradeData>) => void;
   removeGradeData: (grade: string) => void;
   resetObservation: () => void;
@@ -46,6 +49,7 @@ export const ObservationProvider: React.FC<{ children: ReactNode }> = ({
   const [selectedGrade, setSelectedGrade] = useState<string | null>(null);
   const [selectedGrades, setSelectedGrades] = useState<string[]>([]);
   const [gradeData, setGradeData] = useState<{ [key: string]: GradeData }>({});
+  const [gradeCatalog, setGradeCatalog] = useState<GradeCatalogItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -57,6 +61,7 @@ export const ObservationProvider: React.FC<{ children: ReactNode }> = ({
         setSelectedGrade(savedState.selectedGrade);
         setSelectedGrades(savedState.selectedGrades);
         setGradeData(savedState.gradeData);
+        setGradeCatalog(savedState.gradeCatalog || []);
       }
       setIsLoaded(true);
     };
@@ -70,9 +75,17 @@ export const ObservationProvider: React.FC<{ children: ReactNode }> = ({
         selectedGrade,
         selectedGrades,
         gradeData,
+        gradeCatalog,
       });
     }
-  }, [isMultiGrade, selectedGrade, selectedGrades, gradeData, isLoaded]);
+  }, [
+    isMultiGrade,
+    selectedGrade,
+    selectedGrades,
+    gradeData,
+    gradeCatalog,
+    isLoaded,
+  ]);
 
   const updateGradeData = (grade: string, data: Partial<GradeData>) => {
     setGradeData(prev => ({
@@ -110,6 +123,7 @@ export const ObservationProvider: React.FC<{ children: ReactNode }> = ({
     setSelectedGrade(null);
     setSelectedGrades([]);
     setGradeData({});
+    setGradeCatalog([]);
   };
 
   useEffect(() => {
@@ -127,6 +141,8 @@ export const ObservationProvider: React.FC<{ children: ReactNode }> = ({
         setSelectedGrades,
         gradeData,
         setGradeData,
+        gradeCatalog,
+        setGradeCatalog,
         updateGradeData,
         removeGradeData,
         getGradesForApi,

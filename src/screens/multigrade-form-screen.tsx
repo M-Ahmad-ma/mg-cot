@@ -61,7 +61,7 @@ interface Domain {
 export const MultiGradeFormScreen = () => {
   const navigation = useNavigation<MultiGradeFormNavigationProp>();
   const insets = useSafeAreaInsets();
-  const { selectedGrades, isMultiGrade } = useObservation();
+  const { selectedGrades, isMultiGrade, gradeData } = useObservation();
   const { lockObservation } = useAuth();
 
   useFocusEffect(
@@ -115,10 +115,15 @@ export const MultiGradeFormScreen = () => {
     }
 
     try {
+      const gradeIds = selectedGrades
+        .map(grade => gradeData[grade]?.grade_id)
+        .filter((id): id is number => typeof id === 'number' && id > 0);
+
       const result = await getPreviousRatings(
         visitId,
         selectedGrades,
         'combined',
+        gradeIds,
       );
 
       if (result.success && result.data) {
@@ -133,7 +138,7 @@ export const MultiGradeFormScreen = () => {
     } catch {
       // Previous ratings fetch failed silently
     }
-  }, [selectedGrades]);
+  }, [selectedGrades, gradeData]);
 
   useEffect(() => {
     lockObservation();
@@ -169,25 +174,30 @@ export const MultiGradeFormScreen = () => {
       return;
     }
 
-    const ratings = Object.entries(scores)
+    const ratingValues = Object.entries(scores)
       .map(([questionId, rating]) => ({
         question_id: parseInt(questionId, 10),
         rating: rating || 0,
       }))
       .filter(r => r.rating > 0);
 
-    if (ratings.length === 0) {
+    if (ratingValues.length === 0) {
       Alert.alert('Error', 'No ratings to submit.');
       return;
     }
+
+    const gradeIds = selectedGrades
+      .map(grade => gradeData[grade]?.grade_id)
+      .filter((id): id is number => typeof id === 'number' && id > 0);
 
     try {
       setSubmitting(true);
 
       const result = await submitRatings(visitId, {
+        grade_ids: gradeIds,
         grade_names: selectedGrades,
         context_type: 'combined',
-        ratings,
+        ratings: ratingValues,
       });
 
       if (result.success) {

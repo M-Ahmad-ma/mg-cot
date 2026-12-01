@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,15 +8,25 @@ import {
   ScrollView,
   Alert,
   BackHandler,
+  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { ChevronDown } from 'lucide-react-native';
 import { RootStackParamList } from '../../App';
 import { useObservation } from '../context';
 import { useAuth } from '../context/AuthContext';
-import { addGrades, getVisitId } from '../services/api';
+import {
+  addGrades,
+  getGrades,
+  getSubjects,
+  getVisitId,
+  GradeCatalogItem,
+  SubjectCatalogItem,
+} from '../services/api';
+import { SubjectPicker } from '../components/SubjectPicker';
 
 type MultiGradeSelectionNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
@@ -32,9 +42,15 @@ const COLORS = {
   text: '#1B5E20',
   textSecondary: '#558B2F',
   border: '#C8E6C9',
+  error: '#D32F2F',
+  errorBackground: '#FFEBEE',
 };
 
-const GRADES = ['Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5'];
+const SCHOOL_TYPE_LABELS: { [key: string]: string } = {
+  primary: 'Primary',
+  middle: 'Middle',
+  secondary: 'Secondary',
+};
 
 export const MultiGradeSelectionScreen = () => {
   const navigation = useNavigation<MultiGradeSelectionNavigationProp>();
@@ -44,11 +60,17 @@ export const MultiGradeSelectionScreen = () => {
     setSelectedGrades,
     gradeData,
     updateGradeData,
-    removeGradeData,
     getGradesForApi,
-    isMultiGrade,
+    setGradeCatalog,
   } = useObservation();
   const { startObservation } = useAuth();
+
+  const [grades, setGrades] = useState<GradeCatalogItem[]>([]);
+  const [subjects, setSubjects] = useState<SubjectCatalogItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [subjectsError, setSubjectsError] = useState<string | null>(null);
+  const [pickerGrade, setPickerGrade] = useState<string | null>(null);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -60,27 +82,77 @@ export const MultiGradeSelectionScreen = () => {
     }, []),
   );
 
-  const toggleGrade = (grade: string) => {
-    if (selectedGrades.includes(grade)) {
-      setSelectedGrades(selectedGrades.filter(g => g !== grade));
-      removeGradeData(grade);
+  const loadCatalogs = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setSubjectsError(null);
+
+    const [gradesResult, subjectsResult] = await Promise.all([
+      getGrades(),
+      getSubjects(),
+    ]);
+
+    if (gradesResult.success) {
+      setGrades(gradesResult.data);
+      setGradeCatalog(gradesResult.data);
+      if (gradesResult.data.length === 0) {
+        setError('No grades have been configured yet.');
+      }
     } else {
-      setSelectedGrades([...selectedGrades, grade]);
-      updateGradeData(grade, {
-        grade_name: grade,
-        subject: '',
-        total_students: 0,
-        present_boys: 0,
-        present_girls: 0,
+      setError(gradesResult.message || 'Unable to load grades.');
+    }
+
+    if (subjectsResult.success) {
+      setSubjects(subjectsResult.data);
+      if (subjectsResult.data.length === 0) {
+        setSubjectsError('No subjects have been configured yet.');
+      }
+    } else {
+      setSubjectsError(subjectsResult.message || 'Unable to load subjects.');
+    }
+
+    setLoading(false);
+  }, [setGradeCatalog]);
+
+  useEffect(() => {
+    loadCatalogs();
+  }, [loadCatalogs]);
+
+  const toggleGrade = (grade: GradeCatalogItem) => {
+    const gradeName = grade.name;
+
+    if (selectedGrades.includes(gradeName)) {
+      // Keep the entered data so re-opening the grade restores it.
+      setSelectedGrades(selectedGrades.filter(g => g !== gradeName));
+      if (pickerGrade === gradeName) {
+        setPickerGrade(null);
+      }
+    } else {
+      setSelectedGrades([...selectedGrades, gradeName]);
+      updateGradeData(gradeName, {
+        grade_id: grade.id,
+        grade_name: gradeName,
+        school_type: grade.school_type,
       });
     }
+  };
+
+  const handleSelectSubject = (subject: SubjectCatalogItem) => {
+    if (!pickerGrade) {
+      return;
+    }
+
+    updateGradeData(pickerGrade, {
+      subject_id: subject.id,
+      subject: subject.name,
+    });
   };
 
   const isFormValid = (): boolean => {
     if (selectedGrades.length === 0) return false;
     for (const grade of selectedGrades) {
       const data = gradeData[grade];
-      if (!data?.subject.trim()) return false;
+      if (!data?.subject_id || !data?.subject.trim()) return false;
       if (data?.present_girls === undefined || data?.present_girls === null)
         return false;
       if (data?.present_boys === undefined || data?.present_boys === null)
@@ -99,8 +171,8 @@ export const MultiGradeSelectionScreen = () => {
 
     for (const grade of selectedGrades) {
       const data = gradeData[grade];
-      if (!data?.subject.trim()) {
-        Alert.alert('Error', `Please enter subject for ${grade}`);
+      if (!data?.subject_id || !data?.subject.trim()) {
+        Alert.alert('Error', `Please select a subject for ${grade}`);
         return;
       }
       if (data?.present_girls === undefined || data?.present_girls === null) {
@@ -115,6 +187,13 @@ export const MultiGradeSelectionScreen = () => {
         Alert.alert('Error', `Please enter total students for ${grade}`);
         return;
       }
+      if (!data?.grade_id) {
+        Alert.alert(
+          'Error',
+          `${grade} is missing its catalog ID. Please re-select the grade.`,
+        );
+        return;
+      }
       const totalPresent = (data.present_girls || 0) + (data.present_boys || 0);
       if (totalPresent > (data.total_students || 0)) {
         Alert.alert(
@@ -126,11 +205,8 @@ export const MultiGradeSelectionScreen = () => {
     }
 
     try {
-      // Get the grades data in API format
       const gradesForApi = getGradesForApi();
 
-      // Here you would typically have the visit ID from somewhere
-      // For this example, I'll assume you get it from navigation params or context
       const storedVisitId = await getVisitId();
       const visitId = storedVisitId ? parseInt(storedVisitId, 10) : null;
 
@@ -138,7 +214,6 @@ export const MultiGradeSelectionScreen = () => {
         throw new Error('No visit ID found. Please start a visit first.');
       }
 
-      // Make the API call to add grades
       const addGradesResult = await addGrades(visitId, gradesForApi);
 
       if (!addGradesResult.success) {
@@ -147,8 +222,11 @@ export const MultiGradeSelectionScreen = () => {
 
       startObservation();
       navigation.navigate('MultiGradeForm');
-    } catch (error) {
-      Alert.alert('Error', 'Failed to save grades. Please try again.');
+    } catch (err: any) {
+      Alert.alert(
+        'Error',
+        err?.message || 'Failed to save grades. Please try again.',
+      );
     }
   };
 
@@ -171,6 +249,8 @@ export const MultiGradeSelectionScreen = () => {
     return (girls || 0) + (boys || 0);
   };
 
+  const pickerGradeData = pickerGrade ? gradeData[pickerGrade] : null;
+
   return (
     <ScrollView style={[styles.container, { paddingTop: insets.top }]}>
       <View style={styles.contentContainer}>
@@ -192,130 +272,204 @@ export const MultiGradeSelectionScreen = () => {
           </Text>
         </View>
 
-        {GRADES.map(grade => {
-          const currentData = gradeData[grade];
-          const presentGirls = currentData?.present_girls || 0;
-          const presentBoys = currentData?.present_boys || 0;
-          const totalStudents = currentData?.total_students || 0;
-          const totalPresent = calculateTotalPresent(presentGirls, presentBoys);
-          const absentStudents = totalStudents - totalPresent;
+        {loading && (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={COLORS.primary} />
+            <Text style={styles.loadingText}>Loading grades and subjects...</Text>
+          </View>
+        )}
 
-          return (
-            <TouchableOpacity
-              key={grade}
-              style={[
-                styles.card,
-                selectedGrades.includes(grade) && styles.cardSelected,
-              ]}
-              onPress={() => toggleGrade(grade)}
-            >
-              <View style={styles.cardRow}>
-                <Text
-                  style={[
-                    styles.cardText,
-                    selectedGrades.includes(grade) && styles.cardTextSelected,
-                  ]}
+        {!loading && error && (
+          <View style={styles.errorCard}>
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity style={styles.retryButton} onPress={loadCatalogs}>
+              <Text style={styles.retryButtonText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {!loading && subjectsError && !error && (
+          <View style={styles.errorCard}>
+            <Text style={styles.errorText}>{subjectsError}</Text>
+            <TouchableOpacity style={styles.retryButton} onPress={loadCatalogs}>
+              <Text style={styles.retryButtonText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {!loading &&
+          !error &&
+          grades.map(grade => {
+            const gradeName = grade.name;
+            const currentData = gradeData[gradeName];
+            const isSelected = selectedGrades.includes(gradeName);
+            const presentGirls = currentData?.present_girls || 0;
+            const presentBoys = currentData?.present_boys || 0;
+            const totalStudents = currentData?.total_students || 0;
+            const totalPresent = calculateTotalPresent(
+              presentGirls,
+              presentBoys,
+            );
+            const absentStudents = totalStudents - totalPresent;
+
+            return (
+              <View
+                key={grade.id}
+                style={[styles.card, isSelected && styles.cardSelected]}
+              >
+                <TouchableOpacity
+                  style={styles.cardRow}
+                  onPress={() => toggleGrade(grade)}
+                  activeOpacity={0.8}
                 >
-                  {grade}
-                </Text>
-                {selectedGrades.includes(grade) && (
-                  <Text style={styles.checkmark}>✓</Text>
-                )}
-              </View>
-              {selectedGrades.includes(grade) && (
-                <View style={styles.inputContainer}>
-                  <Text style={styles.inputLabel}>Subject:</Text>
-                  <TextInput
-                    style={styles.subjectInput}
-                    placeholder="Enter subject"
-                    placeholderTextColor="#BDBDBD"
-                    value={currentData?.subject || ''}
-                    onChangeText={text =>
-                      updateGradeData(grade, { subject: text })
-                    }
-                  />
+                  <View style={styles.gradeTitleContainer}>
+                    <Text
+                      style={[
+                        styles.cardText,
+                        isSelected && styles.cardTextSelected,
+                      ]}
+                    >
+                      {gradeName}
+                    </Text>
+                    {grade.school_type ? (
+                      <Text
+                        style={[
+                          styles.cardMeta,
+                          isSelected && styles.cardMetaSelected,
+                        ]}
+                      >
+                        {SCHOOL_TYPE_LABELS[grade.school_type] ||
+                          grade.school_type}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {isSelected && <Text style={styles.checkmark}>✓</Text>}
+                </TouchableOpacity>
 
-                  <View style={styles.attendanceRow}>
-                    <View style={styles.attendanceInputContainer}>
-                      <Text style={styles.inputLabel}>Girls Present:</Text>
+                {isSelected && (
+                  <View style={styles.inputContainer}>
+                    <Text style={styles.inputLabel}>Subject:</Text>
+                    <TouchableOpacity
+                      style={styles.subjectSelect}
+                      onPress={() => setPickerGrade(gradeName)}
+                      activeOpacity={0.7}
+                    >
+                      <Text
+                        style={
+                          currentData?.subject
+                            ? styles.subjectSelectValue
+                            : styles.subjectSelectPlaceholder
+                        }
+                      >
+                        {currentData?.subject || 'Select subject'}
+                      </Text>
+                      <ChevronDown size={18} color={COLORS.primary} />
+                    </TouchableOpacity>
+
+                    <View style={styles.attendanceRow}>
+                      <View style={styles.attendanceInputContainer}>
+                        <Text style={styles.inputLabel}>Girls Present:</Text>
+                        <TextInput
+                          style={styles.attendanceInput}
+                          placeholder="Present girls"
+                          placeholderTextColor="#BDBDBD"
+                          keyboardType="numeric"
+                          value={
+                            presentGirls === 0 ? '' : presentGirls.toString()
+                          }
+                          onChangeText={text =>
+                            handleNumberInputChange(
+                              gradeName,
+                              'present_girls',
+                              text,
+                            )
+                          }
+                        />
+                      </View>
+                      <View style={styles.attendanceInputContainer}>
+                        <Text style={styles.inputLabel}>Boys Present:</Text>
+                        <TextInput
+                          style={styles.attendanceInput}
+                          placeholder="Present boys"
+                          placeholderTextColor="#BDBDBD"
+                          keyboardType="numeric"
+                          value={
+                            presentBoys === 0 ? '' : presentBoys.toString()
+                          }
+                          onChangeText={text =>
+                            handleNumberInputChange(
+                              gradeName,
+                              'present_boys',
+                              text,
+                            )
+                          }
+                        />
+                      </View>
+                    </View>
+
+                    <View style={{ marginTop: 9 }}>
+                      <Text style={styles.inputLabel}>Total Students:</Text>
                       <TextInput
-                        style={styles.attendanceInput}
-                        placeholder="Present girls"
+                        style={styles.totalInput}
+                        placeholder="Total enrolled"
                         placeholderTextColor="#BDBDBD"
                         keyboardType="numeric"
                         value={
-                          presentGirls === 0 ? '' : presentGirls.toString()
+                          totalStudents === 0 ? '' : totalStudents.toString()
                         }
                         onChangeText={text =>
-                          handleNumberInputChange(grade, 'present_girls', text)
+                          handleNumberInputChange(
+                            gradeName,
+                            'total_students',
+                            text,
+                          )
                         }
                       />
                     </View>
-                    <View style={styles.attendanceInputContainer}>
-                      <Text style={styles.inputLabel}>Boys Present:</Text>
-                      <TextInput
-                        style={styles.attendanceInput}
-                        placeholder="Present boys"
-                        placeholderTextColor="#BDBDBD"
-                        keyboardType="numeric"
-                        value={presentBoys === 0 ? '' : presentBoys.toString()}
-                        onChangeText={text =>
-                          handleNumberInputChange(grade, 'present_boys', text)
-                        }
-                      />
-                    </View>
-                  </View>
 
-                  <View style={{ marginTop: 9 }}>
-                    <Text style={styles.inputLabel}>Total Students:</Text>
-                    <TextInput
-                      style={styles.totalInput}
-                      placeholder="Total enrolled"
-                      placeholderTextColor="#BDBDBD"
-                      keyboardType="numeric"
-                      value={
-                        totalStudents === 0 ? '' : totalStudents.toString()
-                      }
-                      onChangeText={text =>
-                        handleNumberInputChange(grade, 'total_students', text)
-                      }
-                    />
-                  </View>
-
-                  <View style={styles.statsContainer}>
-                    <View style={styles.statRow}>
-                      <Text style={styles.statLabel}>Total Present:</Text>
-                      <Text style={styles.statValue}>{totalPresent}</Text>
-                    </View>
-                    <View style={styles.statRow}>
-                      <Text style={styles.statLabel}>Absent:</Text>
-                      <Text
-                        style={[
-                          styles.statValue,
-                          { color: absentStudents > 0 ? '#D32F2F' : '#4CAF50' },
-                        ]}
-                      >
-                        {absentStudents > 0 ? absentStudents : 0}
-                      </Text>
+                    <View style={styles.statsContainer}>
+                      <View style={styles.statRow}>
+                        <Text style={styles.statLabel}>Total Present:</Text>
+                        <Text style={styles.statValue}>{totalPresent}</Text>
+                      </View>
+                      <View style={styles.statRow}>
+                        <Text style={styles.statLabel}>Absent:</Text>
+                        <Text
+                          style={[
+                            styles.statValue,
+                            {
+                              color:
+                                absentStudents > 0 ? '#D32F2F' : '#4CAF50',
+                            },
+                          ]}
+                        >
+                          {absentStudents > 0 ? absentStudents : 0}
+                        </Text>
+                      </View>
                     </View>
                   </View>
-                </View>
-              )}
-            </TouchableOpacity>
-          );
-        })}
+                )}
+              </View>
+            );
+          })}
 
         <TouchableOpacity
-          style={[
-            styles.primaryButton,
-            !isFormValid() && styles.disabledButton,
-          ]}
+          style={[styles.primaryButton, !isFormValid() && styles.disabledButton]}
           onPress={handleContinue}
           disabled={!isFormValid()}
         >
           <Text style={styles.primaryButtonText}>Continue</Text>
         </TouchableOpacity>
       </View>
+
+      <SubjectPicker
+        visible={pickerGrade !== null}
+        title={pickerGrade ? `Subject for ${pickerGrade}` : 'Select Subject'}
+        subjects={subjects}
+        selectedId={pickerGradeData?.subject_id}
+        onSelect={handleSelectSubject}
+        onClose={() => setPickerGrade(null)}
+      />
     </ScrollView>
   );
 };
@@ -339,6 +493,40 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: 20,
   },
+  loadingContainer: {
+    paddingVertical: 32,
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 10,
+    fontSize: 14,
+    color: COLORS.textSecondary,
+  },
+  errorCard: {
+    backgroundColor: COLORS.errorBackground,
+    borderRadius: 8,
+    padding: 14,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#FFCDD2',
+  },
+  errorText: {
+    color: COLORS.error,
+    fontSize: 14,
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: COLORS.primary,
+    borderRadius: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    marginTop: 10,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   card: {
     backgroundColor: COLORS.card,
     padding: 16,
@@ -356,6 +544,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  gradeTitleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    flex: 1,
+  },
   cardText: {
     fontSize: 16,
     color: COLORS.text,
@@ -363,6 +557,15 @@ const styles = StyleSheet.create({
   cardTextSelected: {
     color: '#fff',
     fontWeight: '600',
+  },
+  cardMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    marginLeft: 8,
+  },
+  cardMetaSelected: {
+    color: 'rgba(255,255,255,0.8)',
   },
   checkmark: {
     color: '#fff',
@@ -378,14 +581,25 @@ const styles = StyleSheet.create({
     color: 'white',
     marginBottom: 4,
   },
-  subjectInput: {
-    backgroundColor: 'rgba(255,255,255,0.9)',
+  subjectSelect: {
+    backgroundColor: 'rgba(255,255,255,0.95)',
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 6,
-    padding: 8,
-    fontSize: 14,
+    padding: 10,
     marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  subjectSelectValue: {
+    fontSize: 14,
+    color: COLORS.text,
+    fontWeight: '600',
+  },
+  subjectSelectPlaceholder: {
+    fontSize: 14,
+    color: '#9E9E9E',
   },
   attendanceRow: {
     flexDirection: 'row',
@@ -470,3 +684,5 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 });
+
+export default MultiGradeSelectionScreen;

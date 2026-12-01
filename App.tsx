@@ -21,6 +21,7 @@ import {
   DiscussionChecklistScreen,
   AdditionalObservationScreen,
   ObservationScreen,
+  ObservationResultsScreen,
   SingleGradeDetailsScreen,
   MultiGradeFormScreen,
   HomeScreen,
@@ -52,6 +53,9 @@ export type RootStackParamList = {
   };
   Observation: undefined;
   ObservationScore: undefined;
+  ObservationResults: {
+    visitId?: number;
+  };
   DiscussionChecklist: {
     noQuestions?: { id: number; question: string; category?: string }[];
     answers?: { [key: number]: boolean | null };
@@ -232,6 +236,17 @@ function ObservationFlowStack() {
         component={AdditionalObservationScreen}
         options={{
           title: 'Additional Observations',
+          headerBackVisible: false,
+          gestureEnabled: false,
+          headerBackButtonMenuEnabled: false,
+        }}
+      />
+
+      <Stack.Screen
+        name="ObservationResults"
+        component={ObservationResultsScreen}
+        options={{
+          title: 'Observation Results',
           headerBackVisible: false,
           gestureEnabled: false,
           headerBackButtonMenuEnabled: false,

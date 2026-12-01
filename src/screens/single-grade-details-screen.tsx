@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -17,7 +17,15 @@ import { useNavigation } from '@react-navigation/native';
 import { RootStackParamList } from '../../App';
 import { useAuth } from '../context/AuthContext';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { addGrades, getVisitId } from '../services/api';
+import {
+  addGrades,
+  getGrades,
+  getSubjects,
+  getVisitId,
+  SubjectCatalogItem,
+} from '../services/api';
+import { SubjectPicker } from '../components/SubjectPicker';
+import { ChevronDown } from 'lucide-react-native';
 
 type SingleGradeDetailsNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
@@ -42,7 +50,10 @@ export const SingleGradeDetailsScreen = () => {
   const { selectedGrade, gradeData, updateGradeData, setIsMultiGrade } =
     useObservation();
   const { startObservation } = useAuth();
-  const [selectedSubject, setSelectedSubject] = useState('');
+  const [subjects, setSubjects] = useState<SubjectCatalogItem[]>([]);
+  const [subjectsLoading, setSubjectsLoading] = useState(true);
+  const [subjectsError, setSubjectsError] = useState<string | null>(null);
+  const [subjectPickerVisible, setSubjectPickerVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<{
     subject?: string;
@@ -63,11 +74,48 @@ export const SingleGradeDetailsScreen = () => {
 
   const currentGradeData = selectedGrade ? gradeData[selectedGrade] : null;
 
+  const loadSubjects = React.useCallback(async () => {
+    setSubjectsLoading(true);
+    setSubjectsError(null);
+
+    const result = await getSubjects();
+
+    if (result.success) {
+      setSubjects(result.data);
+      if (result.data.length === 0) {
+        setSubjectsError('No subjects have been configured yet.');
+      }
+    } else {
+      setSubjectsError(result.message || 'Unable to load subjects.');
+    }
+
+    setSubjectsLoading(false);
+  }, []);
+
+  useEffect(() => {
+    loadSubjects();
+  }, [loadSubjects]);
+
+  const handleSelectSubject = (subject: SubjectCatalogItem) => {
+    if (!selectedGrade) {
+      return;
+    }
+
+    updateGradeData(selectedGrade, {
+      subject_id: subject.id,
+      subject: subject.name,
+    });
+
+    if (errors.subject) {
+      setErrors(prev => ({ ...prev, subject: undefined }));
+    }
+  };
+
   const validateForm = (): boolean => {
     const newErrors: typeof errors = {};
 
-    if (!selectedSubject.trim()) {
-      newErrors.subject = 'Please enter a subject';
+    if (!currentGradeData?.subject_id || !currentGradeData?.subject?.trim()) {
+      newErrors.subject = 'Please select a subject';
     }
 
     const girlsAttendance = currentGradeData?.present_girls || 0;
@@ -127,8 +175,36 @@ export const SingleGradeDetailsScreen = () => {
     setLoading(true);
 
     try {
+      let gradeId = currentGradeData?.grade_id;
+
+      if (!gradeId) {
+        const gradesResult = await getGrades();
+        const match = gradesResult.data.find(
+          grade => grade.name === selectedGrade,
+        );
+        gradeId = match?.id;
+      }
+
+      if (!gradeId) {
+        Alert.alert(
+          'Error',
+          'This grade is no longer available. Please go back and select it again.',
+        );
+        return;
+      }
+
+      const subjectId = currentGradeData?.subject_id;
+      const subjectName = currentGradeData?.subject || '';
+
+      if (!subjectId) {
+        Alert.alert('Error', 'Please select a subject');
+        return;
+      }
+
       updateGradeData(selectedGrade, {
-        subject: selectedSubject,
+        grade_id: gradeId,
+        subject_id: subjectId,
+        subject: subjectName,
         present_girls: girlsAttendance,
         present_boys: boysAttendance,
         total_students: totalStudents,
@@ -136,8 +212,10 @@ export const SingleGradeDetailsScreen = () => {
 
       const addGradesResult = await addGrades(visitId, [
         {
+          grade_id: gradeId,
           grade_name: selectedGrade,
-          subject: selectedSubject,
+          subject_id: subjectId,
+          subject: subjectName,
           present_girls: girlsAttendance,
           present_boys: boysAttendance,
           total_students: totalStudents,
@@ -158,7 +236,7 @@ export const SingleGradeDetailsScreen = () => {
           selectedGrade: selectedGrade,
         },
       });
-    } catch (error) {
+    } catch {
       Alert.alert('Error', 'Failed to start observation. Please try again.');
     } finally {
       setLoading(false);
@@ -195,18 +273,42 @@ export const SingleGradeDetailsScreen = () => {
         {!loading && (
           <>
             <Text style={styles.label}>Subject</Text>
-            <TextInput
-              style={[styles.input, errors.subject && styles.inputError]}
-              placeholder="Enter subject (e.g., English, Mathematics)"
-              placeholderTextColor="#BDBDBD"
-              value={selectedSubject}
-              onChangeText={text => {
-                setSelectedSubject(text);
-                if (errors.subject) {
-                  setErrors(prev => ({ ...prev, subject: undefined }));
-                }
-              }}
-            />
+            {subjectsLoading ? (
+              <View style={styles.subjectsLoadingRow}>
+                <ActivityIndicator size="small" color={COLORS.primary} />
+                <Text style={styles.subjectsLoadingText}>
+                  Loading subjects...
+                </Text>
+              </View>
+            ) : subjectsError ? (
+              <View style={styles.subjectsErrorRow}>
+                <Text style={styles.errorText}>{subjectsError}</Text>
+                <TouchableOpacity onPress={loadSubjects}>
+                  <Text style={styles.retryLink}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity
+                style={[
+                  styles.input,
+                  styles.selectInput,
+                  errors.subject && styles.inputError,
+                ]}
+                onPress={() => setSubjectPickerVisible(true)}
+                activeOpacity={0.7}
+              >
+                <Text
+                  style={
+                    currentGradeData?.subject
+                      ? styles.selectValue
+                      : styles.selectPlaceholder
+                  }
+                >
+                  {currentGradeData?.subject || 'Select a subject'}
+                </Text>
+                <ChevronDown size={20} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            )}
             {errors.subject && (
               <Text style={styles.errorText}>{errors.subject}</Text>
             )}
@@ -292,6 +394,14 @@ export const SingleGradeDetailsScreen = () => {
           </>
         )}
       </View>
+
+      <SubjectPicker
+        visible={subjectPickerVisible}
+        subjects={subjects}
+        selectedId={currentGradeData?.subject_id}
+        onSelect={handleSelectSubject}
+        onClose={() => setSubjectPickerVisible(false)}
+      />
     </ScrollView>
   );
 };
@@ -340,6 +450,42 @@ const styles = StyleSheet.create({
   inputError: {
     borderColor: COLORS.error,
     borderWidth: 2,
+  },
+  selectInput: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  selectValue: {
+    fontSize: 16,
+    color: COLORS.text,
+    flex: 1,
+  },
+  selectPlaceholder: {
+    fontSize: 16,
+    color: '#BDBDBD',
+    flex: 1,
+  },
+  subjectsLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  subjectsLoadingText: {
+    marginLeft: 8,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+  subjectsErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  retryLink: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.primary,
   },
   primaryButton: {
     backgroundColor: COLORS.primary,
