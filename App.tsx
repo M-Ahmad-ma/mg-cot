@@ -32,6 +32,7 @@ import {
   AuthProvider,
   useAuth,
   TimerProvider,
+  ToastProvider,
 } from './src/context';
 import { ObservationTimer } from './src/components/ObservationTimer';
 import { getAndSaveUserLocation } from './src/services/location';
@@ -44,7 +45,7 @@ export type RootStackParamList = {
   GradeTypeSelection: undefined;
   GradeSelection: undefined;
   MultiGradeSelection: undefined;
-  ClassroomSelection: undefined;
+  ClassroomSelection: { initialSchoolCode?: string } | undefined;
   SingleGradeDetails: undefined;
   MultiGradeForm: undefined;
   ObservationScreen: {
@@ -369,13 +370,15 @@ function App() {
 
   return (
     <SafeAreaProvider>
-      <ObservationProvider>
-        <TimerProvider>
-          <AuthProvider>
-            <RootNavigator />
-          </AuthProvider>
-        </TimerProvider>
-      </ObservationProvider>
+      <ToastProvider>
+        <ObservationProvider>
+          <TimerProvider>
+            <AuthProvider>
+              <RootNavigator />
+            </AuthProvider>
+          </TimerProvider>
+        </ObservationProvider>
+      </ToastProvider>
     </SafeAreaProvider>
   );
 }

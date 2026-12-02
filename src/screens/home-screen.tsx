@@ -1,16 +1,31 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
+  ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
-import { CirclePlay, History, ChevronRight } from 'lucide-react-native';
+import {
+  CirclePlay,
+  History,
+  ChevronRight,
+  Clock,
+  XCircle,
+} from 'lucide-react-native';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import {
+  cancelVisit,
+  getMyInProgressVisits,
+  InProgressVisit,
+} from '../services/api';
 
 type HomeNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Home'>;
 
@@ -37,9 +52,100 @@ const ROLE_LABELS: { [key: string]: string } = {
   unknown: 'User',
 };
 
+const formatStartedAt = (value?: string | null): string | null => {
+  if (!value) {
+    return null;
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
+
 export const HomeScreen = ({ navigation }: HomeScreenProps) => {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const { showToast } = useToast();
+
+  const [inProgressVisits, setInProgressVisits] = useState<InProgressVisit[]>(
+    [],
+  );
+  const [inProgressLoading, setInProgressLoading] = useState(false);
+  const [cancellingVisitId, setCancellingVisitId] = useState<number | null>(
+    null,
+  );
+
+  const loadInProgressVisits = useCallback(async () => {
+    setInProgressLoading(true);
+    const result = await getMyInProgressVisits();
+
+    if (result.success) {
+      setInProgressVisits(result.data);
+    }
+
+    setInProgressLoading(false);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadInProgressVisits();
+    }, [loadInProgressVisits]),
+  );
+
+  const handleResumeVisit = (visit: InProgressVisit) => {
+    const schoolCode = visit.school?.emis_code;
+
+    if (schoolCode) {
+      navigation.navigate('ClassroomSelection', {
+        initialSchoolCode: schoolCode,
+      });
+    } else {
+      navigation.navigate('ClassroomSelection');
+    }
+  };
+
+  const handleCancelVisit = (visit: InProgressVisit) => {
+    const schoolName = visit.school?.school_name || 'this school';
+
+    Alert.alert(
+      'Cancel in-progress visit?',
+      `This will cancel the unfinished visit for ${schoolName} and free its observation slot.`,
+      [
+        { text: 'Keep visit', style: 'cancel' },
+        {
+          text: 'Cancel visit',
+          style: 'destructive',
+          onPress: async () => {
+            setCancellingVisitId(visit.id);
+            const result = await cancelVisit(visit.id);
+            setCancellingVisitId(null);
+
+            if (result.success) {
+              setInProgressVisits(previous =>
+                previous.filter(item => item.id !== visit.id),
+              );
+              showToast('In-progress visit cancelled.', 'success', 3500);
+            } else {
+              showToast(
+                result.message || 'Failed to cancel visit.',
+                'error',
+                4500,
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
 
   const roleLabel = user?.role ? ROLE_LABELS[user.role] || user.role : null;
   const displayName = user?.profile?.name || user?.cnic || 'User';
@@ -72,6 +178,108 @@ export const HomeScreen = ({ navigation }: HomeScreenProps) => {
 
         <Text style={styles.screenTitle}>School Observation</Text>
         <Text style={styles.screenSubtitle}>Choose an option to get started</Text>
+
+        {inProgressVisits.length > 0 ? (
+          <View style={styles.inProgressSection}>
+            <View style={styles.inProgressHeader}>
+              <View style={styles.inProgressTitleRow}>
+                <Clock size={16} color={COLORS.primary} />
+                <Text style={styles.inProgressTitle}>In-progress visits</Text>
+              </View>
+              {inProgressLoading ? (
+                <ActivityIndicator size="small" color={COLORS.primary} />
+              ) : null}
+            </View>
+
+            <Text style={styles.inProgressSubtitle}>
+              Finish or cancel these before starting a new observation.
+            </Text>
+
+            {inProgressVisits.map(visit => {
+              const startedAt = formatStartedAt(
+                visit.visit_started_at || visit.visit_date,
+              );
+              const gradeNames = (visit.visitGrades || [])
+                .map(grade => grade.grade?.name)
+                .filter((name): name is string => !!name);
+              const meta = [
+                visit.school?.emis_code
+                  ? `EMIS: ${visit.school.emis_code}`
+                  : null,
+                visit.visit_round ? `Visit #${visit.visit_round}` : null,
+              ]
+                .filter(Boolean)
+                .join(' • ');
+              const isCancelling = cancellingVisitId === visit.id;
+
+              return (
+                <View key={visit.id} style={styles.inProgressCard}>
+                  <View style={styles.inProgressCardHeader}>
+                    <View style={styles.inProgressCardText}>
+                      <Text style={styles.inProgressSchool}>
+                        {visit.school?.school_name || 'Unnamed school'}
+                      </Text>
+                      {meta ? (
+                        <Text style={styles.inProgressMeta}>{meta}</Text>
+                      ) : null}
+                      {startedAt ? (
+                        <Text style={styles.inProgressStarted}>
+                          Started {startedAt}
+                        </Text>
+                      ) : null}
+                    </View>
+
+                    <View style={styles.inProgressActions}>
+                      <TouchableOpacity
+                        style={styles.resumeVisitButton}
+                        onPress={() => handleResumeVisit(visit)}
+                        disabled={isCancelling}
+                      >
+                        <CirclePlay size={14} color={COLORS.primary} />
+                        <Text style={styles.resumeVisitText}>Resume</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.cancelVisitButton,
+                          isCancelling && styles.cancelVisitButtonDisabled,
+                        ]}
+                        onPress={() => handleCancelVisit(visit)}
+                        disabled={isCancelling}
+                      >
+                        {isCancelling ? (
+                          <ActivityIndicator size="small" color="#C62828" />
+                        ) : (
+                          <>
+                            <XCircle size={14} color="#C62828" />
+                            <Text style={styles.cancelVisitText}>Cancel</Text>
+                          </>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  {gradeNames.length > 0 ? (
+                    <View style={styles.inProgressGrades}>
+                      {gradeNames.map((name, index) => (
+                        <View
+                          key={`${name}-${index}`}
+                          style={styles.inProgressGradeChip}
+                        >
+                          <Text style={styles.inProgressGradeText}>{name}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text style={styles.inProgressNoGrades}>
+                      No grades saved yet
+                    </Text>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
 
         <TouchableOpacity
           style={styles.optionCard}
@@ -171,6 +379,126 @@ const styles = StyleSheet.create({
   optionSubtitle: {
     fontSize: 13,
     color: COLORS.textSecondary,
+  },
+  inProgressSection: {
+    backgroundColor: '#FFF8E1',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+  },
+  inProgressHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  inProgressTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  inProgressTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#8D6E00',
+    marginLeft: 6,
+  },
+  inProgressSubtitle: {
+    fontSize: 12,
+    color: '#8D6E00',
+    marginBottom: 10,
+  },
+  inProgressCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+  },
+  inProgressCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  inProgressCardText: {
+    flex: 1,
+    marginRight: 10,
+  },
+  inProgressSchool: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  inProgressMeta: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  inProgressStarted: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  cancelVisitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFEBEE',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  inProgressActions: {
+    alignItems: 'flex-end',
+  },
+  resumeVisitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F5E9',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 6,
+  },
+  resumeVisitText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginLeft: 4,
+  },
+  cancelVisitButtonDisabled: {
+    opacity: 0.6,
+  },
+  cancelVisitText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#C62828',
+    marginLeft: 4,
+  },
+  inProgressGrades: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: 10,
+  },
+  inProgressGradeChip: {
+    backgroundColor: '#E8F5E9',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginRight: 6,
+    marginBottom: 4,
+  },
+  inProgressGradeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.primary,
+  },
+  inProgressNoGrades: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    fontStyle: 'italic',
+    marginTop: 8,
   },
   profileHeader: {
     flexDirection: 'row',

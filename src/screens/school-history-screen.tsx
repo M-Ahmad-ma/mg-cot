@@ -9,10 +9,15 @@ import {
   RefreshControl,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RootStackParamList } from '../../App';
 import {
   getMyVisitHistory,
+  getSchoolDetails,
   getSchoolHistory,
+  getVisitDetails,
   MyVisitSchool,
+  SchoolDetails,
   VisitHistoryRecord,
 } from '../services/api';
 import {
@@ -23,6 +28,7 @@ import {
   ChevronRight,
   ChevronLeft,
   ArrowLeft,
+  Star,
 } from 'lucide-react-native';
 
 const COLORS = {
@@ -62,6 +68,26 @@ const formatDisplayDate = (
   });
 };
 
+const toNumber = (value: any): number | null => {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+
+  const parsed = typeof value === 'number' ? value : parseFloat(String(value));
+  return Number.isNaN(parsed) ? null : parsed;
+};
+
+const capitalize = (value?: string | null): string | null => {
+  if (!value) {
+    return null;
+  }
+
+  return value.charAt(0).toUpperCase() + value.slice(1);
+};
+
+const formatRating = (value: number | null): string =>
+  value === null ? '—' : value.toFixed(2);
+
 const extractSchoolId = (school: MyVisitSchool): number | null => {
   const value =
     school.school_id ??
@@ -87,12 +113,138 @@ const extractSchoolName = (school: MyVisitSchool): string =>
   'Unnamed School';
 
 const extractSchoolCode = (school: MyVisitSchool): string | null =>
+  school.emis_code ||
+  school.school?.emis_code ||
   school.school_code ||
   school.schoolCode ||
   school.school?.code ||
   school.school?.school_code ||
   school.code ||
   null;
+
+const extractLastVisit = (school: MyVisitSchool): string | null =>
+  formatDisplayDate(
+    school.last_visit ||
+      school.last_visit_date ||
+      school.lastVisit ||
+      school.last_visit_at,
+  );
+
+const extractAverageRating = (visit: any): number | null =>
+  toNumber(
+    visit?.average_rating ??
+      visit?.averageRating ??
+      visit?.avg_rating ??
+      visit?.rating,
+  );
+
+const extractTotalQuestions = (visit: VisitHistoryRecord): number | null =>
+  toNumber(
+    visit.total_questions_rated ??
+      visit.totalQuestionsRated ??
+      visit.questions_rated,
+  );
+
+export interface ObservedGradeSummary {
+  id?: number;
+  gradeName: string;
+  subjectName: string;
+  totalStudents: number;
+  presentBoys: number;
+  presentGirls: number;
+  hasAttendance: boolean;
+}
+
+const extractObservedGrades = (
+  visit: VisitHistoryRecord,
+): ObservedGradeSummary[] => {
+  const raw =
+    visit.visitGrades ||
+    visit.visit_grades ||
+    visit.observed_grades ||
+    visit.grades;
+
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  return raw
+    .map((grade: any, index: number) => {
+      const totalStudents = toNumber(grade.total_students);
+      const presentBoys = toNumber(grade.present_boys);
+      const presentGirls = toNumber(grade.present_girls);
+
+      return {
+        id: grade.id ?? index,
+        gradeName:
+          grade.grade?.name ||
+          grade.grade_name ||
+          grade.name ||
+          (grade.grade_id ? `Grade ${grade.grade_id}` : 'Grade'),
+        subjectName:
+          grade.subject?.name ||
+          grade.subject_name ||
+          (typeof grade.subject === 'string' ? grade.subject : '') ||
+          '',
+        totalStudents: totalStudents ?? 0,
+        presentBoys: presentBoys ?? 0,
+        presentGirls: presentGirls ?? 0,
+        hasAttendance:
+          totalStudents !== null ||
+          presentBoys !== null ||
+          presentGirls !== null,
+      };
+    })
+    .filter((grade: ObservedGradeSummary) => !!grade.gradeName);
+};
+
+const averageOf = (values: Array<number | null>): number | null => {
+  const validValues = values.filter(
+    (value): value is number => value !== null && !Number.isNaN(value),
+  );
+
+  if (validValues.length === 0) {
+    return null;
+  }
+
+  return (
+    validValues.reduce((total, value) => total + value, 0) /
+    validValues.length
+  );
+};
+
+/**
+ * The school visit-history endpoint only returns grade/subject IDs, not the
+ * attendance columns. Fetch each visit's details to enrich the card with
+ * attendance and overall feedback.
+ */
+const enrichVisitsWithDetails = async (
+  visits: VisitHistoryRecord[],
+): Promise<VisitHistoryRecord[]> => {
+  return Promise.all(
+    visits.map(async visit => {
+      if (!visit.id) {
+        return visit;
+      }
+
+      const result = await getVisitDetails(visit.id);
+
+      if (!result.success || !result.data) {
+        return visit;
+      }
+
+      return {
+        ...visit,
+        ...result.data,
+        average_rating:
+          visit.average_rating ?? result.data.average_rating,
+        total_questions_rated:
+          visit.total_questions_rated ?? result.data.total_questions_rated,
+        visitGrades: result.data.visitGrades ?? visit.visitGrades,
+      };
+    }),
+  );
+};
 
 const extractSchoolLocation = (school: MyVisitSchool): string | null =>
   school.city ||
@@ -122,6 +274,14 @@ const extractVisitDate = (visit: VisitHistoryRecord): string | null =>
   );
 
 const extractObserverName = (visit: VisitHistoryRecord): string | null => {
+  if (typeof visit.visitor === 'string') {
+    return visit.visitor;
+  }
+
+  if (visit.visitor?.name) {
+    return visit.visitor.name;
+  }
+
   if (typeof visit.observer === 'string') {
     return visit.observer;
   }
@@ -141,6 +301,7 @@ const extractFeedback = (visit: VisitHistoryRecord): string | null => {
   const candidates = [
     visit.feedback,
     visit.overall_feedback,
+    visit.overallFeedback,
     visit.comments,
     visit.comment,
   ];
@@ -195,26 +356,81 @@ const mapError = (error: any, fallback: string): string => {
   return message;
 };
 
-const dedupeSchools = (items: MyVisitSchool[]): MyVisitSchool[] => {
-  const seen = new Set<number>();
+const aggregateSchools = (items: MyVisitSchool[]): MyVisitSchool[] => {
+  const groups = new Map<
+    string,
+    {
+      school: MyVisitSchool;
+      count: number;
+      lastVisit: string | null;
+      ratings: number[];
+    }
+  >();
+  const withoutId: MyVisitSchool[] = [];
 
-  return items.filter(item => {
+  items.forEach(item => {
     const id = extractSchoolId(item);
 
     if (id === null) {
-      return true;
+      withoutId.push(item);
+      return;
     }
 
-    if (seen.has(id)) {
-      return false;
+    const key = String(id);
+    const rating = extractAverageRating(item);
+    const visitDate =
+      item.visit_date || item.date || item.visited_at || item.created_at;
+    const existing = groups.get(key);
+
+    if (!existing) {
+      groups.set(key, {
+        school: { ...item },
+        count: 1,
+        lastVisit: visitDate ? String(visitDate) : null,
+        ratings: rating === null ? [] : [rating],
+      });
+      return;
     }
 
-    seen.add(id);
-    return true;
+    existing.count += 1;
+
+    if (visitDate) {
+      const currentTime = existing.lastVisit
+        ? new Date(existing.lastVisit).getTime()
+        : 0;
+      const nextTime = new Date(String(visitDate)).getTime();
+      if (!Number.isNaN(nextTime) && nextTime >= currentTime) {
+        existing.lastVisit = String(visitDate);
+      }
+    }
+
+    if (rating !== null) {
+      existing.ratings.push(rating);
+    }
   });
+
+  return [
+    ...Array.from(groups.values()).map(group => ({
+      ...group.school,
+      visits_count: group.count,
+      visit_count: group.count,
+      last_visit: group.lastVisit || group.school.last_visit,
+      average_rating: averageOf(group.ratings) ?? group.school.average_rating,
+    })),
+    ...withoutId,
+  ];
 };
 
-export const SchoolHistoryScreen = ({ navigation }) => {
+type SchoolHistoryNavigationProp = NativeStackNavigationProp<
+  RootStackParamList,
+  'SchoolHistory'
+>;
+
+export const SchoolHistoryScreen = ({
+  navigation,
+}: {
+  navigation: SchoolHistoryNavigationProp;
+}) => {
   const insets = useSafeAreaInsets();
 
   const [schools, setSchools] = useState<MyVisitSchool[]>([]);
@@ -230,6 +446,32 @@ export const SchoolHistoryScreen = ({ navigation }) => {
   const [visitsRefreshing, setVisitsRefreshing] = useState(false);
   const [visitsError, setVisitsError] = useState<string | null>(null);
 
+  const [schoolDetails, setSchoolDetails] = useState<SchoolDetails | null>(
+    null,
+  );
+  const [schoolDetailsLoading, setSchoolDetailsLoading] = useState(false);
+
+  const loadSchoolDetails = useCallback(async (school: MyVisitSchool) => {
+    const code = extractSchoolCode(school);
+
+    setSchoolDetails(null);
+
+    if (!code) {
+      return;
+    }
+
+    setSchoolDetailsLoading(true);
+
+    try {
+      const result = await getSchoolDetails(code);
+      if (result.success && result.data) {
+        setSchoolDetails(result.data);
+      }
+    } finally {
+      setSchoolDetailsLoading(false);
+    }
+  }, []);
+
   const loadSchools = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
       setSchoolsRefreshing(true);
@@ -239,7 +481,7 @@ export const SchoolHistoryScreen = ({ navigation }) => {
     setSchoolsError(null);
 
     try {
-      const result = await getMyVisitHistory();
+      const result = await getMyVisitHistory(50);
 
       if (!result.success) {
         setSchoolsError(
@@ -251,7 +493,7 @@ export const SchoolHistoryScreen = ({ navigation }) => {
         return;
       }
 
-      setSchools(dedupeSchools(result.data || []));
+      setSchools(aggregateSchools(result.data || []));
     } catch (error: any) {
       setSchoolsError(
         mapError(error, 'Unable to load your visit history.'),
@@ -295,7 +537,13 @@ export const SchoolHistoryScreen = ({ navigation }) => {
           return;
         }
 
-        setVisits(result.data || []);
+        const baseVisits = result.data || [];
+        setVisits(baseVisits);
+
+        if (baseVisits.length > 0) {
+          const enrichedVisits = await enrichVisitsWithDetails(baseVisits);
+          setVisits(enrichedVisits);
+        }
       } catch (error: any) {
         setVisitsError(mapError(error, 'Unable to load visit history.'));
         if (!isRefresh) {
@@ -318,37 +566,73 @@ export const SchoolHistoryScreen = ({ navigation }) => {
     setVisits([]);
     setVisitsError(null);
     loadVisits(school);
+    loadSchoolDetails(school);
   };
 
   const handleBackToSchools = () => {
     setSelectedSchool(null);
     setVisits([]);
     setVisitsError(null);
+    setSchoolDetails(null);
   };
 
   const handleRefresh = () => {
     if (selectedSchool) {
       loadVisits(selectedSchool, true);
+      loadSchoolDetails(selectedSchool);
     } else {
       loadSchools(true);
     }
   };
 
   const selectedSchoolName = selectedSchool
-    ? extractSchoolName(selectedSchool)
+    ? schoolDetails?.school_name || extractSchoolName(selectedSchool)
     : '';
   const selectedSchoolCode = selectedSchool
-    ? extractSchoolCode(selectedSchool)
+    ? schoolDetails?.emis_code || extractSchoolCode(selectedSchool)
     : null;
+  const selectedSchoolGender = selectedSchool
+    ? capitalize(
+        schoolDetails?.school_gender || selectedSchool.school_gender || null,
+      )
+    : null;
+  const selectedSchoolZone =
+    (selectedSchool
+      ? schoolDetails?.zone || selectedSchool.zone || null
+      : null) || null;
   const selectedSchoolLocation = selectedSchool
     ? extractSchoolLocation(selectedSchool)
     : null;
-  const selectedSchoolMeta = [
-    selectedSchoolCode ? `Code: ${selectedSchoolCode}` : null,
-    selectedSchoolLocation,
-  ]
-    .filter(Boolean)
-    .join(' • ');
+  const selectedSchoolVisitCount = selectedSchool
+    ? extractVisitCount(selectedSchool) ?? (visits.length || null)
+    : null;
+  const selectedSchoolLatestVisit = selectedSchool
+    ? (visits.length > 0 ? extractVisitDate(visits[0]) : null) ||
+      extractLastVisit(selectedSchool)
+    : null;
+  const selectedSchoolAverageRating = selectedSchool
+    ? averageOf(visits.map(extractAverageRating)) ??
+      toNumber(selectedSchool.average_rating)
+    : null;
+  const selectedSchoolFacts = [
+    { label: 'Gender', value: selectedSchoolGender },
+    { label: 'Zone', value: selectedSchoolZone },
+    {
+      label: 'Visits',
+      value:
+        selectedSchoolVisitCount !== null
+          ? String(selectedSchoolVisitCount)
+          : null,
+    },
+    { label: 'Last visit', value: selectedSchoolLatestVisit },
+    {
+      label: 'Avg. rating',
+      value:
+        selectedSchoolAverageRating !== null
+          ? `${selectedSchoolAverageRating.toFixed(2)} / 5`
+          : null,
+    },
+  ].filter(fact => !!fact.value);
 
   return (
     <ScrollView
@@ -376,12 +660,42 @@ export const SchoolHistoryScreen = ({ navigation }) => {
               <Text style={styles.backText}>All Schools</Text>
             </TouchableOpacity>
 
-            <Text style={styles.screenTitle}>{selectedSchoolName}</Text>
-            {selectedSchoolMeta ? (
-              <Text style={styles.screenSubtitle}>{selectedSchoolMeta}</Text>
-            ) : (
-              <View style={styles.titleSpacer} />
-            )}
+            <View style={styles.schoolDetailsCard}>
+              <View style={styles.schoolDetailsHeader}>
+                <View style={styles.schoolDetailsIcon}>
+                  <School size={24} color={COLORS.primary} />
+                </View>
+                <View style={styles.schoolDetailsTextContainer}>
+                  <Text style={styles.schoolDetailsName}>
+                    {selectedSchoolName}
+                  </Text>
+                  {selectedSchoolCode ? (
+                    <Text style={styles.schoolDetailsCode}>
+                      EMIS: {selectedSchoolCode}
+                    </Text>
+                  ) : null}
+                  {selectedSchoolLocation ? (
+                    <Text style={styles.schoolDetailsLocation}>
+                      {selectedSchoolLocation}
+                    </Text>
+                  ) : null}
+                </View>
+                {schoolDetailsLoading ? (
+                  <ActivityIndicator size="small" color={COLORS.primary} />
+                ) : null}
+              </View>
+
+              {selectedSchoolFacts.length > 0 ? (
+                <View style={styles.schoolFactsGrid}>
+                  {selectedSchoolFacts.map(fact => (
+                    <View key={fact.label} style={styles.schoolFact}>
+                      <Text style={styles.schoolFactLabel}>{fact.label}</Text>
+                      <Text style={styles.schoolFactValue}>{fact.value}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
 
             {visitsLoading && (
               <View style={styles.loadingContainer}>
@@ -422,14 +736,31 @@ export const SchoolHistoryScreen = ({ navigation }) => {
 
                 {visits.map((visit, index) => {
                   const visitDate = extractVisitDate(visit);
+                  const visitRound =
+                    visit.visit_round ?? visit.visitRound ?? null;
                   const observerName = extractObserverName(visit);
                   const feedback = extractFeedback(visit);
+                  const observedGrades = extractObservedGrades(visit);
+                  const averageRating = extractAverageRating(visit);
+                  const totalQuestions = extractTotalQuestions(visit);
                   const status =
-                    typeof visit.status === 'string' ? visit.status : null;
-                  const statusStyle = getStatusStyle(status || undefined);
-                  const cardTitle =
-                    visitDate ||
-                    (visit.id ? `Visit #${visit.visit_round}` : `Visit ${index + 1}`);
+                    typeof visit.status === 'string'
+                      ? visit.status
+                      : 'completed';
+                  const statusStyle = getStatusStyle(status);
+                  const cardTitle = visitDate || `Visit ${index + 1}`;
+                  const totalStudents = observedGrades.reduce(
+                    (total, grade) => total + grade.totalStudents,
+                    0,
+                  );
+                  const totalPresent = observedGrades.reduce(
+                    (total, grade) =>
+                      total + grade.presentBoys + grade.presentGirls,
+                    0,
+                  );
+                  const hasAttendanceSummary = observedGrades.some(
+                    grade => grade.hasAttendance,
+                  );
 
                   return (
                     <View
@@ -437,32 +768,111 @@ export const SchoolHistoryScreen = ({ navigation }) => {
                       style={styles.visitCard}
                     >
                       <View style={styles.visitHeader}>
-                        <View style={styles.visitTitleRow}>
-                          <Calendar size={16} color={COLORS.primary} />
-                          <Text style={styles.visitTitle}>{cardTitle}</Text>
+                        <View style={styles.visitTitleContainer}>
+                          <View style={styles.visitTitleRow}>
+                            <Calendar size={16} color={COLORS.primary} />
+                            <Text style={styles.visitTitle}>{cardTitle}</Text>
+                          </View>
+                          {visitRound !== null ? (
+                            <Text style={styles.visitSubtitle}>
+                              Visit #{visitRound}
+                            </Text>
+                          ) : null}
                         </View>
 
-                        {status ? (
+                        <View style={styles.visitHeaderRight}>
+                          {averageRating !== null ? (
+                            <View style={styles.ratingPill}>
+                              <Star size={13} color={COLORS.primary} />
+                              <Text style={styles.ratingPillText}>
+                                {formatRating(averageRating)}
+                              </Text>
+                            </View>
+                          ) : null}
+
                           <View
                             style={[styles.statusBadge, statusStyle.badge]}
                           >
                             <Text
                               style={[styles.statusText, statusStyle.text]}
                             >
-                              {status}
+                              {capitalize(status)}
                             </Text>
                           </View>
-                        ) : null}
+                        </View>
                       </View>
-
-                      {visitDate && visit.id ? (
-                        <Text style={styles.visitId}>Visit #{visit.visit_round}</Text>
-                      ) : null}
 
                       {observerName ? (
                         <View style={styles.metaRow}>
                           <User size={14} color={COLORS.textSecondary} />
                           <Text style={styles.metaText}>{observerName}</Text>
+                        </View>
+                      ) : null}
+
+                      {observedGrades.length > 0 ||
+                      totalQuestions !== null ? (
+                        <View style={styles.visitStatsRow}>
+                          {observedGrades.length > 0 ? (
+                            <View style={styles.visitStat}>
+                              <Text style={styles.visitStatLabel}>Grades</Text>
+                              <Text style={styles.visitStatValue}>
+                                {observedGrades.length}
+                              </Text>
+                            </View>
+                          ) : null}
+                          <View style={styles.visitStat}>
+                            <Text style={styles.visitStatLabel}>Practices</Text>
+                            <Text style={styles.visitStatValue}>
+                              {totalQuestions ?? '—'}
+                            </Text>
+                          </View>
+                          {hasAttendanceSummary ? (
+                            <View style={styles.visitStat}>
+                              <Text style={styles.visitStatLabel}>Present</Text>
+                              <Text style={styles.visitStatValue}>
+                                {totalPresent}/{totalStudents}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                      ) : null}
+
+                      {observedGrades.length > 0 ? (
+                        <View style={styles.gradesBlock}>
+                          <Text style={styles.gradesLabel}>
+                            Grades & attendance
+                          </Text>
+
+                          {observedGrades.map((grade, gradeIndex) => (
+                            <View
+                              key={`${grade.id ?? 'grade'}-${gradeIndex}`}
+                              style={styles.gradeRow}
+                            >
+                              <View style={styles.gradeNameContainer}>
+                                <Text style={styles.gradeName}>
+                                  {grade.gradeName}
+                                </Text>
+                                {grade.subjectName ? (
+                                  <Text style={styles.gradeSubject}>
+                                    {grade.subjectName}
+                                  </Text>
+                                ) : null}
+                              </View>
+
+                              {grade.hasAttendance ? (
+                                <Text style={styles.gradeAttendance}>
+                                  {grade.presentBoys + grade.presentGirls}/
+                                  {grade.totalStudents}
+                                  {'  ·  '}B {grade.presentBoys} · G{' '}
+                                  {grade.presentGirls}
+                                </Text>
+                              ) : (
+                                <Text style={styles.gradeAttendanceMissing}>
+                                  Attendance unavailable
+                                </Text>
+                              )}
+                            </View>
+                          ))}
                         </View>
                       ) : null}
 
@@ -534,8 +944,10 @@ export const SchoolHistoryScreen = ({ navigation }) => {
                   const schoolCode = extractSchoolCode(school);
                   const schoolLocation = extractSchoolLocation(school);
                   const visitCount = extractVisitCount(school);
+                  const lastVisit = extractLastVisit(school);
+                  const averageRating = toNumber(school.average_rating);
                   const meta = [
-                    schoolCode ? `Code: ${schoolCode}` : null,
+                    schoolCode ? `EMIS: ${schoolCode}` : null,
                     schoolLocation,
                   ]
                     .filter(Boolean)
@@ -557,12 +969,36 @@ export const SchoolHistoryScreen = ({ navigation }) => {
                         {meta ? (
                           <Text style={styles.schoolMeta}>{meta}</Text>
                         ) : null}
-                        {visitCount !== null ? (
-                          <Text style={styles.schoolVisits}>
-                            {visitCount}{' '}
-                            {visitCount === 1 ? 'visit' : 'visits'}
-                          </Text>
-                        ) : null}
+
+                        <View style={styles.schoolFooterRow}>
+                          {visitCount !== null ? (
+                            <Text style={styles.schoolVisits}>
+                              {visitCount}{' '}
+                              {visitCount === 1 ? 'visit' : 'visits'}
+                            </Text>
+                          ) : null}
+
+                          {lastVisit ? (
+                            <View style={styles.schoolFooterItem}>
+                              <Calendar
+                                size={12}
+                                color={COLORS.textSecondary}
+                              />
+                              <Text style={styles.schoolFooterText}>
+                                {lastVisit}
+                              </Text>
+                            </View>
+                          ) : null}
+
+                          {averageRating !== null ? (
+                            <View style={styles.schoolRating}>
+                              <Star size={12} color={COLORS.primary} />
+                              <Text style={styles.schoolRatingText}>
+                                {averageRating.toFixed(2)}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
                       </View>
 
                       <ChevronRight
@@ -613,6 +1049,71 @@ const styles = StyleSheet.create({
   },
   titleSpacer: {
     height: 20,
+  },
+  schoolDetailsCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  schoolDetailsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  schoolDetailsIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#E8F5E9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  schoolDetailsTextContainer: {
+    flex: 1,
+  },
+  schoolDetailsName: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 2,
+  },
+  schoolDetailsCode: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.primary,
+    marginBottom: 2,
+  },
+  schoolDetailsLocation: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  schoolFactsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  schoolFact: {
+    width: '50%',
+    marginBottom: 10,
+    paddingRight: 8,
+  },
+  schoolFactLabel: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 2,
+  },
+  schoolFactValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.text,
   },
   errorCard: {
     backgroundColor: COLORS.errorBackground,
@@ -714,7 +1215,36 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.primary,
     fontWeight: '600',
-    marginTop: 4,
+  },
+  schoolFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    marginTop: 6,
+  },
+  schoolFooterItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  schoolFooterText: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginLeft: 4,
+  },
+  schoolRating: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F5E9',
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  schoolRatingText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginLeft: 3,
   },
   visitCard: {
     backgroundColor: COLORS.card,
@@ -735,17 +1265,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flex: 1,
   },
+  visitTitleContainer: {
+    flex: 1,
+    marginRight: 8,
+  },
   visitTitle: {
     fontSize: 15,
     fontWeight: '600',
     color: COLORS.text,
     marginLeft: 8,
   },
-  visitId: {
+  visitSubtitle: {
     fontSize: 12,
     color: COLORS.textSecondary,
-    marginBottom: 8,
+    marginTop: 4,
     marginLeft: 24,
+  },
+  visitHeaderRight: {
+    alignItems: 'flex-end',
+  },
+  ratingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F5E9',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginBottom: 4,
+  },
+  ratingPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginLeft: 3,
   },
   statusBadge: {
     borderRadius: 12,
@@ -784,6 +1336,79 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textSecondary,
     marginLeft: 6,
+  },
+  visitStatsRow: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.background,
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    marginTop: 10,
+  },
+  visitStat: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  visitStatLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 2,
+  },
+  visitStatValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  gradesBlock: {
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  gradesLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 6,
+  },
+  gradeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.background,
+    borderRadius: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    marginBottom: 4,
+  },
+  gradeNameContainer: {
+    flex: 1,
+    marginRight: 8,
+  },
+  gradeName: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  gradeSubject: {
+    fontSize: 10,
+    color: COLORS.textSecondary,
+    marginTop: 1,
+  },
+  gradeAttendance: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  gradeAttendanceMissing: {
+    fontSize: 10,
+    fontStyle: 'italic',
+    color: '#9E9E9E',
   },
   feedbackBlock: {
     marginTop: 12,

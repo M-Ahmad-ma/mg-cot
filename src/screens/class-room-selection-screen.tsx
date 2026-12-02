@@ -10,7 +10,7 @@ import {
   BackHandler,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
 import {
@@ -20,6 +20,7 @@ import {
 } from '../services/api';
 import { callResetObservationState } from '../context/ObservationContext';
 import { useTimer } from '../context/TimerContext';
+import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { ArrowLeft } from 'lucide-react-native';
 
@@ -45,7 +46,10 @@ const COLORS = {
 export const ClassroomSelectionScreen = ({
   navigation,
 }: ClassroomSelectionProps) => {
-  const [schoolCode, setSchoolCode] = useState('');
+  const route = useRoute<RouteProp<RootStackParamList, 'ClassroomSelection'>>();
+  const [schoolCode, setSchoolCode] = useState(
+    route.params?.initialSchoolCode || '',
+  );
   const [_teacherCnic, _setTeacherCnic] = useState('');
   const [_observerCnic, _setObserverCnic] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -53,6 +57,7 @@ export const ClassroomSelectionScreen = ({
   const insets = useSafeAreaInsets();
   const { startTimer } = useTimer();
   const { startObservation } = useAuth();
+  const { showToast } = useToast();
 
   useFocusEffect(
     React.useCallback(() => {
@@ -98,6 +103,18 @@ export const ClassroomSelectionScreen = ({
       // Check if visit was successful
       if (!visitResult.success) {
         throw new Error(visitResult.message || 'Failed to start visit');
+      }
+
+      const advisory = visitResult.observationLimit?.advisory;
+
+      if (advisory) {
+        showToast(advisory, 'warning', 6000);
+      } else if (visitResult.visit?.resumed) {
+        showToast(
+          'Resumed the existing in-progress visit for this school.',
+          'info',
+          4000,
+        );
       }
 
       // Both steps successful - navigate to next screen

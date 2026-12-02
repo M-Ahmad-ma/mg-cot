@@ -1,5 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getAndSaveUserLocation, UserLocation } from './location';
+import {
+  getAndSaveUserLocation,
+  getSavedLocation,
+  UserLocation,
+} from './location';
 
 const API_BASE_URL = 'http://175.107.59.164/api';
 const TOKEN_KEY = 'auth_token';
@@ -97,11 +101,21 @@ export interface VisitHistoryRecord {
   status?: string;
   observer_name?: string;
   observer?: { name?: string } | string;
+  visitor?: { id?: number; name?: string; cnic?: string } | string;
   feedback?: string;
   overall_feedback?: string;
+  overallFeedback?: { feedback?: string; [key: string]: any } | string;
   comments?: string;
   school_name?: string;
-  school?: { name?: string } | string;
+  school?: {
+    id?: number;
+    name?: string;
+    school_name?: string;
+    emis_code?: string;
+  } | string;
+  visitGrades?: any[];
+  average_rating?: number;
+  total_questions_rated?: number;
   [key: string]: any;
 }
 
@@ -198,6 +212,87 @@ export const getSchoolHistory = async (
   }
 };
 
+export interface SchoolDetails {
+  id: number;
+  emis_code?: string;
+  school_name?: string;
+  school_gender?: string;
+  zone?: string;
+  [key: string]: any;
+}
+
+export interface SchoolDetailsResult {
+  success: boolean;
+  data?: SchoolDetails;
+  message?: string;
+}
+
+export const getSchoolDetails = async (
+  emisCode: string,
+): Promise<SchoolDetailsResult> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
+    }
+
+    const response = await fetch(
+      `${API_BASE_URL}/school/${encodeURIComponent(emisCode.trim())}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': 'MGCOT-App/1.0',
+        },
+      },
+    );
+
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to load school details (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      return { success: false, message: errorMessage };
+    }
+
+    return {
+      success: true,
+      data:
+        typeof parsedResponse === 'object' && parsedResponse !== null
+          ? parsedResponse.data
+          : undefined,
+    };
+  } catch (error: any) {
+    let message = 'Failed to load school details. Please try again.';
+
+    if (error.message?.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return { success: false, message };
+  }
+};
+
 export interface MyVisitSchool {
   id?: number | string;
   school_id?: number | string;
@@ -205,12 +300,14 @@ export interface MyVisitSchool {
   school_name?: string;
   code?: string;
   school_code?: string;
+  emis_code?: string;
   city?: string;
   address?: string;
   visits_count?: number;
   visit_count?: number;
   last_visit?: string;
   last_visit_date?: string;
+  average_rating?: number;
   school?: {
     id?: number | string;
     school_id?: number | string;
@@ -218,6 +315,7 @@ export interface MyVisitSchool {
     school_name?: string;
     code?: string;
     school_code?: string;
+    emis_code?: string;
     city?: string;
     address?: string;
   };
@@ -231,7 +329,9 @@ export interface MyVisitHistoryResponse {
   error?: string;
 }
 
-export const getMyVisitHistory = async (): Promise<MyVisitHistoryResponse> => {
+export const getMyVisitHistory = async (
+  limit = 5,
+): Promise<MyVisitHistoryResponse> => {
   try {
     const token = await getToken();
 
@@ -241,14 +341,19 @@ export const getMyVisitHistory = async (): Promise<MyVisitHistoryResponse> => {
 
     log.info('MyVisitHistory', 'Fetching schools from visit history');
 
-    const response = await fetch(`${API_BASE_URL}/my-visit-history`, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-        'User-Agent': 'MGCOT-App/1.0',
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+
+    const response = await fetch(
+      `${API_BASE_URL}/my-visit-history?limit=${safeLimit}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': 'MGCOT-App/1.0',
+        },
       },
-    });
+    );
 
     const responseText = await response.text();
 
@@ -308,6 +413,72 @@ export const getMyVisitHistory = async (): Promise<MyVisitHistoryResponse> => {
       message,
       error: error.message,
     };
+  }
+};
+
+export const getMySchoolVisitHistory = async (
+  schoolId: number,
+  limit = 50,
+): Promise<MyVisitHistoryResponse> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
+    }
+
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+
+    const response = await fetch(
+      `${API_BASE_URL}/schools/${schoolId}/my-visit-history?limit=${safeLimit}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': 'MGCOT-App/1.0',
+        },
+      },
+    );
+
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to fetch this school's visit history (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      return { success: false, message: errorMessage };
+    }
+
+    const visits: MyVisitSchool[] =
+      (findFirstObjectArray(parsedResponse) as MyVisitSchool[] | null) || [];
+
+    return { success: true, data: visits };
+  } catch (error: any) {
+    let message = 'Failed to fetch this school\u2019s visit history. Please try again.';
+
+    if (error.message?.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return { success: false, message, error: error.message };
   }
 };
 
@@ -545,7 +716,43 @@ export const verifySchool = async (schoolCode: string) => {
   return data;
 };
 
-export const startVisit = async (schoolId: number) => {
+export interface ObservationLimit {
+  completed_observations?: number;
+  in_progress_observations?: number;
+  observation_limit?: number;
+  advisory?: string | null;
+}
+
+export interface StartedVisit {
+  id?: number;
+  school_id?: number;
+  academic_year_id?: number;
+  academic_year?: string;
+  zone?: string;
+  visit_round?: number;
+  visit_date?: string;
+  status?: string;
+  resumed?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  visit_started_at?: string;
+  [key: string]: any;
+}
+
+export interface StartVisitResult {
+  success: boolean;
+  message?: string;
+  data?: any;
+  visitId?: number | null;
+  status?: number;
+  visit?: StartedVisit | null;
+  observationLimit?: ObservationLimit | null;
+  error?: string;
+}
+
+export const startVisit = async (
+  schoolId: number,
+): Promise<StartVisitResult> => {
   try {
     const token = await getToken();
 
@@ -555,7 +762,12 @@ export const startVisit = async (schoolId: number) => {
 
     log.info('Visit', `Starting visit for school: ${schoolId}`);
 
-    const location: UserLocation | null = await getAndSaveUserLocation();
+    const currentLocation: UserLocation | null =
+      await getAndSaveUserLocation();
+    const savedLocation: UserLocation | null = currentLocation
+      ? null
+      : await getSavedLocation();
+    const location = currentLocation ?? savedLocation;
 
     const requestBody: any = {};
 
@@ -606,11 +818,22 @@ export const startVisit = async (schoolId: number) => {
     }
 
     let visitId = null;
+    let visitPayload: StartedVisit | null = null;
+    let observationLimit: ObservationLimit | null = null;
 
     if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+      visitPayload =
+        parsedResponse.data?.visit ||
+        parsedResponse.visit ||
+        null;
+
+      observationLimit =
+        parsedResponse.data?.observation_limit ||
+        parsedResponse.observation_limit ||
+        null;
+
       visitId =
-        parsedResponse.data?.visit?.id ||
-        parsedResponse.visit?.id ||
+        visitPayload?.id ||
         parsedResponse.id ||
         parsedResponse.data?.id;
 
@@ -630,6 +853,8 @@ export const startVisit = async (schoolId: number) => {
       data: parsedResponse,
       visitId: visitId,
       status: response.status,
+      visit: visitPayload,
+      observationLimit,
     };
   } catch (error: any) {
     log.error('Visit', 'Error starting visit', error);
@@ -652,28 +877,205 @@ export const startVisit = async (schoolId: number) => {
   }
 };
 
-export const startVisitWithSavedSchool = async () => {
-  try {
-    const schoolId = await getSchoolId();
+export const startVisitWithSavedSchool =
+  async (): Promise<StartVisitResult> => {
+    try {
+      const schoolId = await getSchoolId();
 
-    if (!schoolId) {
-      throw new Error('No school ID found. Please verify a school first.');
+      if (!schoolId) {
+        throw new Error('No school ID found. Please verify a school first.');
+      }
+
+      log.info('Visit', `Starting visit with saved school: ${schoolId}`);
+      const result = await startVisit(parseInt(schoolId, 10));
+      log.info(
+        'Visit',
+        `Start visit result: ${result.success ? 'Success' : 'Failed'}`,
+      );
+
+      return result;
+    } catch (error: any) {
+      log.error('Visit', 'Error in startVisitWithSavedSchool', error);
+      return {
+        success: false,
+        message: error.message || 'Failed to start visit',
+      };
+    }
+  };
+
+export interface InProgressVisitGrade {
+  id?: number;
+  grade_id?: number;
+  subject_id?: number;
+  total_students?: number;
+  present_boys?: number;
+  present_girls?: number;
+  grade?: { id?: number; name?: string; school_type?: string };
+  subject?: { id?: number; name?: string };
+  [key: string]: any;
+}
+
+export interface InProgressVisit {
+  id: number;
+  school_id: number;
+  visit_round?: number;
+  status?: string;
+  visit_date?: string;
+  visit_started_at?: string;
+  school?: {
+    id?: number;
+    school_name?: string;
+    emis_code?: string;
+  };
+  visitGrades?: InProgressVisitGrade[];
+  ratingContexts?: any[];
+  [key: string]: any;
+}
+
+export interface InProgressVisitsResponse {
+  success: boolean;
+  data: InProgressVisit[];
+  message?: string;
+}
+
+export const getMyInProgressVisits =
+  async (): Promise<InProgressVisitsResponse> => {
+    try {
+      const token = await getToken();
+
+      if (!token) {
+        throw new Error('No authentication token found. Please login first.');
+      }
+
+      const response = await fetch(`${API_BASE_URL}/my-in-progress-visits`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': 'MGCOT-App/1.0',
+        },
+      });
+
+      const responseText = await response.text();
+
+      let parsedResponse;
+      try {
+        parsedResponse = JSON.parse(responseText);
+      } catch {
+        parsedResponse = responseText;
+      }
+
+      if (!response.ok) {
+        let errorMessage = `Failed to fetch in-progress visits (Status: ${response.status})`;
+
+        if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+          errorMessage =
+            parsedResponse.message || parsedResponse.error || errorMessage;
+        } else if (typeof parsedResponse === 'string') {
+          errorMessage = parsedResponse;
+        }
+
+        return { success: false, data: [], message: errorMessage };
+      }
+
+      const rawVisits =
+        typeof parsedResponse === 'object' && parsedResponse !== null
+          ? parsedResponse.data?.in_progress_visits ||
+            parsedResponse.in_progress_visits
+          : null;
+
+      return {
+        success: true,
+        data: Array.isArray(rawVisits) ? rawVisits : [],
+      };
+    } catch (error: any) {
+      let message = 'Failed to fetch in-progress visits. Please try again.';
+
+      if (error.message?.includes('No authentication token')) {
+        message = error.message;
+      } else if (error.name === 'AbortError') {
+        message = 'Request timeout. Please check your connection.';
+      } else if (error.message?.includes('Network request failed')) {
+        message = 'Network connection failed. Please check internet.';
+      }
+
+      return { success: false, data: [], message };
+    }
+  };
+
+export interface CancelVisitResponse {
+  success: boolean;
+  message?: string;
+  data?: any;
+  error?: string;
+}
+
+export const cancelVisit = async (
+  visitId: number,
+): Promise<CancelVisitResponse> => {
+  try {
+    const token = await getToken();
+
+    if (!token) {
+      throw new Error('No authentication token found. Please login first.');
     }
 
-    log.info('Visit', `Starting visit with saved school: ${schoolId}`);
-    const result = await startVisit(parseInt(schoolId, 10));
-    log.info(
-      'Visit',
-      `Start visit result: ${result.success ? 'Success' : 'Failed'}`,
+    const response = await fetch(
+      `${API_BASE_URL}/visits/${visitId}/cancel`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': 'MGCOT-App/1.0',
+        },
+      },
     );
 
-    return result;
-  } catch (error: any) {
-    log.error('Visit', 'Error in startVisitWithSavedSchool', error);
+    const responseText = await response.text();
+
+    let parsedResponse;
+    try {
+      parsedResponse = JSON.parse(responseText);
+    } catch {
+      parsedResponse = responseText;
+    }
+
+    if (!response.ok) {
+      let errorMessage = `Failed to cancel visit (Status: ${response.status})`;
+
+      if (typeof parsedResponse === 'object' && parsedResponse !== null) {
+        errorMessage =
+          parsedResponse.message || parsedResponse.error || errorMessage;
+      } else if (typeof parsedResponse === 'string') {
+        errorMessage = parsedResponse;
+      }
+
+      return { success: false, message: errorMessage, data: parsedResponse };
+    }
+
     return {
-      success: false,
-      message: error.message || 'Failed to start visit',
+      success: true,
+      message:
+        typeof parsedResponse === 'object' &&
+        parsedResponse !== null &&
+        parsedResponse.message
+          ? parsedResponse.message
+          : 'Visit cancelled successfully',
+      data: parsedResponse,
     };
+  } catch (error: any) {
+    let message = 'Failed to cancel visit. Please try again.';
+
+    if (error.message?.includes('No authentication token')) {
+      message = error.message;
+    } else if (error.name === 'AbortError') {
+      message = 'Request timeout. Please check your connection.';
+    } else if (error.message?.includes('Network request failed')) {
+      message = 'Network connection failed. Please check internet.';
+    }
+
+    return { success: false, message, error: error.message };
   }
 };
 

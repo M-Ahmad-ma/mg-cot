@@ -33,13 +33,16 @@ import { useAuth } from '../context/AuthContext';
 import { useObservation, useTimer } from '../context';
 import {
   clearObservationState,
+  getMySchoolVisitHistory,
   getPostObservationFeedback,
   getVisitDetails,
   getVisitId,
   FeedbackContext,
   FeedbackPerformance,
   HistoricalTrend,
+  MyVisitSchool,
   PostObservationFeedbackResponse,
+  ScoreChange,
   VisitDetailsRecord,
 } from '../services/api';
 
@@ -313,8 +316,8 @@ const DomainComparison = ({
       <Text style={styles.sectionTitle}>Domain Comparison</Text>
       {!previous && (
         <Text style={styles.sectionHint}>
-          No previous visit found for this grade selection, so only the current
-          scores are shown.
+          No matching grade observation was found for a domain comparison, so
+          only the current domain scores are shown.
         </Text>
       )}
 
@@ -388,9 +391,98 @@ const DomainComparison = ({
   );
 };
 
-const FeedbackContextSection = ({ context }: { context: FeedbackContext }) => {
+const toNumeric = (value: any): number | null => {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+
+  const parsed = typeof value === 'number' ? value : parseFloat(String(value));
+  return Number.isNaN(parsed) ? null : parsed;
+};
+
+const buildFallbackTrends = (
+  visits: MyVisitSchool[],
+  currentVisitId?: number,
+): HistoricalTrend[] => {
+  return visits
+    .map((visit): HistoricalTrend | null => {
+      const visitId = toNumeric(visit.visit_id ?? visit.id);
+      const averageScore = toNumeric(visit.average_rating);
+
+      if (visitId === null || averageScore === null) {
+        return null;
+      }
+
+      return {
+        visit_id: visitId,
+        visit_date: visit.visit_date || visit.date || null,
+        visit_round: toNumeric(visit.visit_round),
+        average_score: averageScore,
+        total_questions_rated: toNumeric(visit.total_questions_rated) ?? 0,
+        domains: [],
+      };
+    })
+    .filter((trend): trend is HistoricalTrend => trend !== null)
+    .filter(trend => trend.visit_id !== currentVisitId)
+    .sort((left, right) => {
+      const dateComparison = String(left.visit_date || '').localeCompare(
+        String(right.visit_date || ''),
+      );
+
+      if (dateComparison !== 0) {
+        return dateComparison;
+      }
+
+      return left.visit_id - right.visit_id;
+    });
+};
+
+const buildChange = (
+  currentScore: number | null,
+  previousScore: number | null,
+): ScoreChange | null => {
+  if (currentScore === null || previousScore === null) {
+    return null;
+  }
+
+  const difference = Math.round((currentScore - previousScore) * 100) / 100;
+
+  return {
+    previous_score: previousScore,
+    current_score: currentScore,
+    score_difference: difference,
+    direction:
+      difference > 0 ? 'improved' : difference < 0 ? 'declined' : 'unchanged',
+  };
+};
+
+const FeedbackContextSection = ({
+  context,
+  fallbackVisits,
+  currentVisitId,
+}: {
+  context: FeedbackContext;
+  fallbackVisits: MyVisitSchool[];
+  currentVisitId?: number;
+}) => {
   const current = context.current_observation;
   const previous = context.historical_trends[context.historical_trends.length - 1];
+  const fallbackTrends =
+    context.historical_trends.length === 0
+      ? buildFallbackTrends(fallbackVisits, currentVisitId)
+      : [];
+  const trends =
+    context.historical_trends.length > 0
+      ? context.historical_trends
+      : fallbackTrends;
+  const usingFallback =
+    context.historical_trends.length === 0 && fallbackTrends.length > 0;
+  const latestTrend = trends[trends.length - 1];
+  const overallChange =
+    current.change_from_previous ||
+    (usingFallback
+      ? buildChange(current.average_score, latestTrend?.average_score ?? null)
+      : null);
 
   return (
     <View style={styles.contextCard}>
@@ -417,32 +509,40 @@ const FeedbackContextSection = ({ context }: { context: FeedbackContext }) => {
 
       <View style={styles.overallChangeRow}>
         <Text style={styles.overallChangeLabel}>Overall change</Text>
-        {current.change_from_previous ? (
-          <ChangeBadge change={current.change_from_previous} />
+        {overallChange ? (
+          <ChangeBadge change={overallChange} />
         ) : (
           <Text style={styles.noChangeText}>No previous comparison</Text>
         )}
       </View>
 
       <Text style={styles.sectionTitle}>Visit History</Text>
-      {context.historical_trends.length === 0 ? (
+      {usingFallback ? (
+        <Text style={styles.fallbackHint}>
+          No earlier observation used this exact grade selection, so your
+          previous visits at this school are shown instead.
+        </Text>
+      ) : null}
+
+      {trends.length === 0 ? (
         <View style={styles.noHistoryCard}>
           <Text style={styles.noHistoryTitle}>First observation</Text>
           <Text style={styles.noHistoryText}>
-            This is the first observation for this grade selection. Future
+            No completed previous visit was found for this school yet. Future
             visits will be compared against this visit.
           </Text>
         </View>
       ) : (
-        <ScoreTrendChart
-          trends={context.historical_trends}
-          current={current}
-        />
+        <ScoreTrendChart trends={trends} current={current} />
       )}
 
       <DomainComparison current={current} previous={previous} />
     </View>
   );
+};
+
+const logResults = (label: string, value: unknown) => {
+  console.log(`[ObservationResults] ${label}`, value);
 };
 
 export const ObservationResultsScreen = () => {
@@ -457,6 +557,7 @@ export const ObservationResultsScreen = () => {
     PostObservationFeedbackResponse['data'] | null
   >(null);
   const [visit, setVisit] = useState<VisitDetailsRecord | null>(null);
+  const [schoolHistory, setSchoolHistory] = useState<MyVisitSchool[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -473,6 +574,7 @@ export const ObservationResultsScreen = () => {
   const loadResults = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setSchoolHistory([]);
 
     let visitId = route.params?.visitId;
 
@@ -482,27 +584,93 @@ export const ObservationResultsScreen = () => {
     }
 
     if (!visitId) {
+      logResults('No visit ID found', {
+        routeVisitId: route.params?.visitId,
+      });
       setError('No visit was found for these results.');
       setLoading(false);
       return;
     }
+
+    logResults('Loading results for visit ID', visitId);
 
     const [feedbackResult, detailsResult] = await Promise.all([
       getPostObservationFeedback(visitId),
       getVisitDetails(visitId),
     ]);
 
+    logResults('POST-OBSERVATION-FEEDBACK response', feedbackResult);
+    logResults('VISIT-DETAILS response', detailsResult);
+
     if (detailsResult.success && detailsResult.data) {
       setVisit(detailsResult.data);
     }
 
     if (!feedbackResult.success || !feedbackResult.data) {
+      logResults('Feedback request failed', {
+        message: feedbackResult.message,
+      });
       setError(
         feedbackResult.message ||
           'Observation results are not available right now.',
       );
       setLoading(false);
       return;
+    }
+
+    const feedbackContexts = feedbackResult.data.feedback_contexts || [];
+
+    logResults('Feedback summary', {
+      visit_id: feedbackResult.data.visit_id,
+      school_id: feedbackResult.data.school_id,
+      contexts: feedbackContexts.map(context => ({
+        rating_context_id: context.rating_context_id,
+        context_type: context.context_type,
+        grade_ids: context.grade_ids,
+        grade_names: context.grade_names,
+        historical_trends_count: context.historical_trends.length,
+        historical_visit_ids: context.historical_trends.map(
+          trend => trend.visit_id,
+        ),
+        current_average_score: context.current_observation.average_score,
+      })),
+    });
+
+    const needsSchoolHistoryFallback = feedbackContexts.some(
+      context => context.historical_trends.length === 0,
+    );
+
+    if (needsSchoolHistoryFallback) {
+      const schoolId =
+        feedbackResult.data.school_id ?? detailsResult.data?.school_id;
+
+      logResults('Exact grade history missing; loading school history', {
+        needsSchoolHistoryFallback,
+        schoolId,
+      });
+
+      if (schoolId) {
+        const historyResult = await getMySchoolVisitHistory(schoolId, 50);
+        logResults('MY-SCHOOL-VISIT-HISTORY response', historyResult);
+
+        if (historyResult.success) {
+          setSchoolHistory(historyResult.data || []);
+          logResults(
+            'School history visits used for fallback',
+            (historyResult.data || []).map(visitRecord => ({
+              visit_id: visitRecord.visit_id ?? visitRecord.id,
+              visit_round: visitRecord.visit_round,
+              visit_date: visitRecord.visit_date || visitRecord.date,
+              average_rating: visitRecord.average_rating,
+            })),
+          );
+        }
+      } else {
+        logResults('No school ID available for fallback history', {
+          feedbackSchoolId: feedbackResult.data.school_id,
+          detailsSchoolId: detailsResult.data?.school_id,
+        });
+      }
     }
 
     setFeedback(feedbackResult.data);
@@ -641,6 +809,8 @@ export const ObservationResultsScreen = () => {
                 <FeedbackContextSection
                   key={context.rating_context_id}
                   context={context}
+                  fallbackVisits={schoolHistory}
+                  currentVisitId={feedback.visit_id}
                 />
               ))}
           </>
@@ -868,6 +1038,12 @@ const styles = StyleSheet.create({
   sectionHint: {
     fontSize: 12,
     color: COLORS.textSecondary,
+    lineHeight: 17,
+    marginBottom: 10,
+  },
+  fallbackHint: {
+    fontSize: 12,
+    color: COLORS.amber,
     lineHeight: 17,
     marginBottom: 10,
   },
