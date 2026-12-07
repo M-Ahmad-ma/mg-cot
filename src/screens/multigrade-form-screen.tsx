@@ -75,6 +75,7 @@ export const MultiGradeFormScreen = () => {
   );
 
   const [filteredDomains, setFilteredDomains] = useState<Domain[]>([]);
+  const [allDomains, setAllDomains] = useState<Domain[]>([]);
   const [scores, setScores] = useState<{ [key: number]: number | null }>({});
   const [currentDomainIndex, setCurrentDomainIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -95,6 +96,7 @@ export const MultiGradeFormScreen = () => {
     try {
       const res = await getDomainsWithQuestions();
       if (res && Array.isArray(res.data)) {
+        setAllDomains(res.data);
         filterDomainsByType(res.data);
       } else {
         Alert.alert('Error', 'Failed to load domains');
@@ -156,6 +158,26 @@ export const MultiGradeFormScreen = () => {
       q => scores[q.id] !== undefined && scores[q.id] !== null,
     );
 
+  const allDomainsComplete = filteredDomains.every(isDomainComplete);
+  const incompleteDomains = filteredDomains.filter(
+    domain => !isDomainComplete(domain),
+  );
+
+  const showAdditionalRequiredDomains = () => {
+    const usableDomains = allDomains.filter(
+      domain => domain.questions.length > 0,
+    );
+    const firstIncompleteIndex = usableDomains.findIndex(domain =>
+      domain.questions.some(
+        question =>
+          scores[question.id] === undefined || scores[question.id] === null,
+      ),
+    );
+
+    setFilteredDomains(usableDomains);
+    setCurrentDomainIndex(firstIncompleteIndex >= 0 ? firstIncompleteIndex : 0);
+  };
+
   const getTotalScore = (): number =>
     Object.values(scores).reduce(
       (sum: number, s: number | null) => sum + (s || 0),
@@ -171,6 +193,16 @@ export const MultiGradeFormScreen = () => {
 
     if (!visitId) {
       Alert.alert('Error', 'No visit ID found. Please start a visit first.');
+      return;
+    }
+
+    if (!allDomainsComplete) {
+      Alert.alert(
+        'Incomplete Observation',
+        `Please rate all practices before completing. Still incomplete: ${incompleteDomains
+          .map(domain => domain.name)
+          .join(', ')}.`,
+      );
       return;
     }
 
@@ -201,6 +233,34 @@ export const MultiGradeFormScreen = () => {
       });
 
       if (result.success) {
+        const responseBody = result.data?.data ?? result.data;
+        const isComplete = responseBody?.is_complete;
+
+        if (isComplete === false) {
+          const missingDomains = allDomains.filter(domain =>
+            domain.questions.some(
+              question =>
+                scores[question.id] === undefined ||
+                scores[question.id] === null,
+            ),
+          );
+
+          if (missingDomains.length > 0) {
+            showAdditionalRequiredDomains();
+            Alert.alert(
+              'Additional Ratings Required',
+              'Your ratings were saved, but the server requires ratings for additional active practices. They have been added to the observation form. Please rate them and complete again.',
+            );
+          } else {
+            Alert.alert(
+              'Observation Not Completed',
+              'Your ratings were saved, but the visit is still marked in progress. Please contact support so the observation tool configuration can be checked.',
+            );
+          }
+
+          return;
+        }
+
         const rootNav = navigation.getParent();
         if (rootNav) {
           rootNav.reset({
@@ -402,10 +462,25 @@ export const MultiGradeFormScreen = () => {
             );
           })}
 
+          {!allDomainsComplete ? (
+            <View style={styles.incompleteCard}>
+              <Text style={styles.incompleteTitle}>
+                Observation incomplete
+              </Text>
+              <Text style={styles.incompleteText}>
+                Rate every practice in all domains before completing. Still
+                incomplete: {incompleteDomains.map(d => d.name).join(', ')}.
+              </Text>
+            </View>
+          ) : null}
+
           <TouchableOpacity
-            style={[styles.primaryButton, submitting && styles.disabledButton]}
+            style={[
+              styles.primaryButton,
+              (submitting || !allDomainsComplete) && styles.disabledButton,
+            ]}
             onPress={handleComplete}
-            disabled={submitting}
+            disabled={submitting || !allDomainsComplete}
           >
             <Text style={styles.primaryButtonText}>
               {submitting ? 'Submitting...' : 'Complete & Continue'}
@@ -588,6 +663,25 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   domainScoreValue: { fontSize: 16, fontWeight: 'bold', color: COLORS.primary },
+  incompleteCard: {
+    backgroundColor: '#FFF8E1',
+    borderRadius: 8,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    marginBottom: 16,
+  },
+  incompleteTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#8D6E00',
+    marginBottom: 4,
+  },
+  incompleteText: {
+    fontSize: 12,
+    color: '#8D6E00',
+    lineHeight: 17,
+  },
   tabsContainer: {
     flexDirection: 'row',
     backgroundColor: COLORS.card,

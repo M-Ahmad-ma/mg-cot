@@ -88,6 +88,8 @@ export const HomeScreen = ({ navigation }: HomeScreenProps) => {
     setInProgressLoading(true);
     const result = await getMyInProgressVisits();
 
+    console.log('[Home] In-progress visits result', result);
+
     if (result.success) {
       setInProgressVisits(result.data);
     }
@@ -128,6 +130,11 @@ export const HomeScreen = ({ navigation }: HomeScreenProps) => {
             setCancellingVisitId(visit.id);
             const result = await cancelVisit(visit.id);
             setCancellingVisitId(null);
+
+            console.log('[Home] Cancel in-progress visit result', {
+              visitId: visit.id,
+              result,
+            });
 
             if (result.success) {
               setInProgressVisits(previous =>

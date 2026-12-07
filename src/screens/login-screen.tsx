@@ -109,6 +109,8 @@ export const LoginScreen = ({ navigation }: LoginScreenProps) => {
             placeholder="Password"
             placeholderTextColor="#BDBDBD"
             secureTextEntry={!showPassword}
+            selectionColor={COLORS.primary}
+            cursorColor={COLORS.primary}
             value={password}
             onChangeText={setPassword}
           />
@@ -186,6 +188,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     padding: 12,
     fontSize: 16,
+    color: COLORS.text,
     marginBottom: 16,
   },
   inputContainer: {

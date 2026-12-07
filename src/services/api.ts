@@ -11,6 +11,72 @@ const SCHOOL_ID_KEY = 'school_id';
 const VISIT_ID_KEY = 'visit_id';
 const OBSERVATION_STATE_KEY = 'observation_state';
 
+// Set to false to silence API request/response logs.
+const API_DEBUG = true;
+
+const redactSensitive = (text: string): string =>
+  text
+    .replace(/("token"\s*:\s*")([^"]*)(")/gi, '$1***$3')
+    .replace(/("password"\s*:\s*")([^"]*)(")/gi, '$1***$3');
+
+const sanitizeRequestBody = (body: any) => {
+  if (typeof body !== 'string') {
+    return body;
+  }
+
+  try {
+    const parsed = JSON.parse(body);
+    if (parsed && typeof parsed === 'object' && 'password' in parsed) {
+      parsed.password = '***';
+    }
+    return parsed;
+  } catch {
+    return body;
+  }
+};
+
+const apiFetch = async (url: string, options: any = {}): Promise<any> => {
+  const nativeFetch = (globalThis as any).fetch;
+
+  if (!API_DEBUG) {
+    return nativeFetch(url, options);
+  }
+
+  const method = String(options.method || 'GET').toUpperCase();
+  const startedAt = Date.now();
+
+  console.log(`[API REQUEST] ${method} ${url}`, {
+    body: options.body ? sanitizeRequestBody(options.body) : undefined,
+  });
+
+  try {
+    const response = await nativeFetch(url, options);
+    console.log(
+      `[API RESPONSE] ${method} ${url} -> ${response.status} (${Date.now() - startedAt}ms)`,
+    );
+
+    try {
+      const clonedResponse = response.clone();
+      clonedResponse
+        .text()
+        .then((text: string) => {
+          console.log(
+            `[API RESPONSE BODY] ${method} ${url}`,
+            redactSensitive(text),
+          );
+        })
+        .catch(() => undefined);
+    } catch {
+      // Response body logging is best-effort.
+    }
+
+    return response;
+  } catch (error) {
+    console.log(`[API ERROR] ${method} ${url}`, error);
+    throw error;
+  }
+};
+
 const log = {
   info: (tag: string, message: string, data?: any) => {
     // Logging disabled
@@ -138,7 +204,7 @@ export const getSchoolHistory = async (
 
     log.info('SchoolHistory', `Fetching visit history for school: ${schoolId}`);
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/schools/${schoolId}/visit-history`,
       {
         method: 'GET',
@@ -237,7 +303,7 @@ export const getSchoolDetails = async (
       throw new Error('No authentication token found. Please login first.');
     }
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/school/${encodeURIComponent(emisCode.trim())}`,
       {
         method: 'GET',
@@ -343,7 +409,7 @@ export const getMyVisitHistory = async (
 
     const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/my-visit-history?limit=${safeLimit}`,
       {
         method: 'GET',
@@ -429,7 +495,7 @@ export const getMySchoolVisitHistory = async (
 
     const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/schools/${schoolId}/my-visit-history?limit=${safeLimit}`,
       {
         method: 'GET',
@@ -512,7 +578,7 @@ const fetchCatalog = async <T>(
       throw new Error('No authentication token found. Please login first.');
     }
 
-    const response = await fetch(`${API_BASE_URL}${path}`, {
+    const response = await apiFetch(`${API_BASE_URL}${path}`, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
@@ -689,7 +755,7 @@ export const verifySchool = async (schoolCode: string) => {
   const token = await getToken();
   log.info('School', `Verifying school: ${schoolCode}`);
 
-  const response = await fetch(`${API_BASE_URL}/school/${schoolCode}`, {
+  const response = await apiFetch(`${API_BASE_URL}/school/${schoolCode}`, {
     method: 'GET',
     headers: {
       Accept: 'application/json',
@@ -776,7 +842,7 @@ export const startVisit = async (
       requestBody.longitude = location.longitude;
     }
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/schools/${schoolId}/start-visit`,
       {
         method: 'POST',
@@ -947,7 +1013,7 @@ export const getMyInProgressVisits =
         throw new Error('No authentication token found. Please login first.');
       }
 
-      const response = await fetch(`${API_BASE_URL}/my-in-progress-visits`, {
+      const response = await apiFetch(`${API_BASE_URL}/my-in-progress-visits`, {
         method: 'GET',
         headers: {
           Accept: 'application/json',
@@ -965,6 +1031,8 @@ export const getMyInProgressVisits =
         parsedResponse = responseText;
       }
 
+      console.log('[InProgressVisits] parsed response', parsedResponse);
+
       if (!response.ok) {
         let errorMessage = `Failed to fetch in-progress visits (Status: ${response.status})`;
 
@@ -975,6 +1043,11 @@ export const getMyInProgressVisits =
           errorMessage = parsedResponse;
         }
 
+        console.log('[InProgressVisits] request failed', {
+          status: response.status,
+          errorMessage,
+        });
+
         return { success: false, data: [], message: errorMessage };
       }
 
@@ -983,6 +1056,27 @@ export const getMyInProgressVisits =
           ? parsedResponse.data?.in_progress_visits ||
             parsedResponse.in_progress_visits
           : null;
+
+      console.log('[InProgressVisits] extracted visits', rawVisits);
+      console.log(
+        '[InProgressVisits] summary',
+        Array.isArray(rawVisits)
+          ? rawVisits.map((visit: InProgressVisit) => ({
+              id: visit.id,
+              school_id: visit.school_id,
+              school_name: visit.school?.school_name,
+              emis_code: visit.school?.emis_code,
+              visit_round: visit.visit_round,
+              status: visit.status,
+              visit_date: visit.visit_date,
+              visit_started_at: visit.visit_started_at,
+              grades: (visit.visitGrades || []).map(
+                grade => grade.grade?.name,
+              ),
+              rating_contexts: visit.ratingContexts?.length ?? 0,
+            }))
+          : rawVisits,
+      );
 
       return {
         success: true,
@@ -1020,7 +1114,7 @@ export const cancelVisit = async (
       throw new Error('No authentication token found. Please login first.');
     }
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/visits/${visitId}/cancel`,
       {
         method: 'POST',
@@ -1097,7 +1191,7 @@ export const login = async (cnic: string, password: string) => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 15000);
 
-    const response = await fetch(`${API_BASE_URL}/login`, {
+    const response = await apiFetch(`${API_BASE_URL}/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1198,7 +1292,7 @@ export const getDomainsWithQuestions = async () => {
     const token = await getToken();
     log.info('Domains', 'Fetching domains with questions');
 
-    const response = await fetch(`${API_BASE_URL}/domains-with-questions`, {
+    const response = await apiFetch(`${API_BASE_URL}/domains-with-questions`, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
@@ -1227,7 +1321,7 @@ export const getDomainWithQuestions = async (domainId: number) => {
     const token = await getToken();
     log.info('Domains', `Fetching domain ${domainId} with questions`);
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/domains/${domainId}/with-questions`,
       {
         method: 'GET',
@@ -1260,7 +1354,7 @@ export const testConnection = async () => {
   try {
     log.info('Connection', `Testing connection to ${API_BASE_URL}`);
 
-    const response = await fetch(API_BASE_URL, {
+    const response = await apiFetch(API_BASE_URL, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
@@ -1358,7 +1452,7 @@ export const addGrades = async (
       present_girls: grade.present_girls,
     }));
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/visits/${visitId}/add-grades`,
       {
         method: 'POST',
@@ -1447,7 +1541,7 @@ export const getPreviousRatings = async (
       `Context: ${contextType}, Grades: ${gradeNames.join(', ')}`,
     );
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/visits/${visitId}/previous-ratings`,
       {
         method: 'POST',
@@ -1548,7 +1642,7 @@ export const submitRatings = async (
       delete payload.grade_ids;
     }
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/visits/${visitId}/submit-ratings`,
       {
         method: 'POST',
@@ -1665,7 +1759,7 @@ export const getTeacherDiscussionQuestions =
 
       log.info('TeacherDiscussion', 'Fetching teacher discussion questions');
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}/teacher-discussion/questions`,
         {
           method: 'GET',
@@ -1753,7 +1847,7 @@ export const submitTeacherDiscussion = async (
       `Submitting ${request.responses.length} responses`,
     );
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/visits/${visitId}/teacher-discussion`,
       {
         method: 'POST',
@@ -1924,7 +2018,7 @@ export const getPostObservationFeedback = async (
       throw new Error('No authentication token found. Please login first.');
     }
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/visits/${visitId}/post-observation-feedback`,
       {
         method: 'GET',
@@ -2005,7 +2099,7 @@ export const getVisitDetails = async (
       throw new Error('No authentication token found. Please login first.');
     }
 
-    const response = await fetch(`${API_BASE_URL}/visits/${visitId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/visits/${visitId}`, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
@@ -2083,7 +2177,7 @@ export const submitVisitFeedback = async (
 
     log.info('VisitFeedback', `Submitting feedback for visit ${visitId}`);
 
-    const response = await fetch(`${API_BASE_URL}/visits/${visitId}/feedback`, {
+    const response = await apiFetch(`${API_BASE_URL}/visits/${visitId}/feedback`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
